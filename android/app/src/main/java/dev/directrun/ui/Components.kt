@@ -81,13 +81,16 @@ fun StatusWord(
     text: String,
     tone: Tone = Tone.NEUTRAL,
     modifier: Modifier = Modifier,
+    maxLines: Int = 1,
 ) {
+    val singleLine = maxLines == 1
     Row(
         modifier = modifier,
-        verticalAlignment = Alignment.CenterVertically,
+        verticalAlignment = if (singleLine) Alignment.CenterVertically else Alignment.Top,
     ) {
         Box(
             Modifier
+                .padding(top = if (singleLine) 0.dp else 6.dp)
                 .size(6.dp)
                 .clip(CircleShape)
                 .background(tone.contentColor())
@@ -97,7 +100,7 @@ fun StatusWord(
             text = text,
             style = MaterialTheme.typography.labelLarge,
             color = tone.contentColor(),
-            maxLines = 1,
+            maxLines = maxLines,
             overflow = TextOverflow.Ellipsis,
         )
     }

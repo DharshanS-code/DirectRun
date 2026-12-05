@@ -487,7 +487,7 @@ private fun LazyListScope.notesContent(
                     if (index > 0) {
                         Spacer(Modifier.height(8.dp))
                     }
-                    StatusWord(warning, Tone.WARNING)
+                    StatusWord(warning, Tone.WARNING, maxLines = Int.MAX_VALUE)
                 }
             }
         }
