@@ -4,29 +4,56 @@ DirectRun is an Android application intended to run compatible Windows
 applications locally on ARM64 Android devices, without root, cloud execution, or
 a full Windows virtual machine.
 
-**Current milestone: v0.1 — Android executable analyzer and pipeline
-foundation.** This is not a Windows runtime. DirectRun does not execute imported
-files. Wine, CPU translation, graphics translation, and application windows are
-later milestones (see `DirectRun_TODO_and_Implementation_Plan_v0.1.txt`).
+**Current milestone: v0.2 — executable analyzer, runtime package manager, and
+run-readiness preflight.** This is still not a Windows runtime. DirectRun does
+not execute imported files and never reports an execution result that did not
+happen. Wine, CPU translation, graphics translation, and application windows
+remain later milestones (see `DirectRun_TODO_and_Implementation_Plan_v0.1.txt`).
 
-## What v0.1 does
+## What v0.2 does
 
 - Normal Android app (Kotlin, Jetpack Compose), minSdk 26, ARM64 only.
 - Imports an `.exe` through the Storage Access Framework. No broad storage
-  permission, no root, no network dependency at runtime.
+  permission, no root, no network permission, no runtime network dependency.
 - Native C++ PE parser behind JNI:
-  - DOS/PE signature validation.
-  - COFF and optional header parsing with strict bounds checks.
+  - DOS/PE signature validation, strict bounds checks.
   - PE32 / PE32+ detection.
   - x86, x86-64, and ARM64 architecture detection.
   - Subsystem, image base, section metadata.
-  - Static import directory: DLL names, named imports, ordinal imports.
+  - Static import directory: DLL names and named imports.
   - Graceful failure on malformed or truncated files.
-- UI shows the analysis result, sections, imports, and warnings. Compatibility is
-  always reported as **Not tested**; no invented percentages.
+- Persistent inspection library (up to 30 reports) with search, filters, delete,
+  clear-history, and JSON export. Only parsed metadata is stored; the selected
+  executable is never copied into history.
+- Versioned `.drp` runtime packages (`directrun.runtime-package/v1`):
+  - ZIP with `manifest.json` and exactly the declared component files.
+  - Schema, id/version, ABI, API-level and size validation.
+  - Path-traversal, absolute-path, reserved-name and duplicate rejection.
+  - SHA-256 and exact-size verification per component.
+  - Staging directory plus atomic rename into app-private storage.
+  - Active/previous pointers, rollback, integrity re-check, and cleanup.
+  - Signature blocks are parsed and reported as **declared, not verified**.
+- **Run EXE** entry point that opens a conservative readiness preflight. It
+  lists real blockers (no Wine API layer, no CPU translator, no display or
+  console bridge) and keeps the Start button disabled. The screen explicitly
+  states that no process was created. See `docs/runtime-package-format.md` and
+  `docs/decisions.md`.
 - Device capability report from documented Android APIs: ABI, CPU, RAM, OpenGL
   ES version, Vulkan feature flags, storage, thermal status.
-- Native unit tests plus a deterministic mutation/fuzz test.
+- Diagnostics JSON export that excludes file names and package bytes.
+- Native unit tests (ASan/UBSan and mutation tests) plus JVM unit tests for the
+  JSON parser, manifest validator, and package verifier.
+
+## UI
+
+Four tabs (Home, Library, Runtime, Settings) plus full-screen overlays for
+inspection, analysis detail, run readiness, and the device report. The analysis
+detail screen has Overview, Sections, Imports, and Notes tabs. Components are in
+`ui/Components.kt`; colors and typography are in `ui/Theme.kt`.
+
+The Run EXE button is intentionally visible. Leaving it out would hide the
+product's central limitation; showing a disabled fake launcher would be worse.
+It opens the readiness checklist instead.
 
 ## Repository layout
 
@@ -34,18 +61,25 @@ later milestones (see `DirectRun_TODO_and_Implementation_Plan_v0.1.txt`).
 android/               Gradle project (Gradle 8.9, AGP 8.7.3, Kotlin 2.0.21)
   app/src/main/java/dev/directrun/
     core/pe/           JNI wrapper and result models
+    core/analysis/     Persisted inspection reports
     core/device/       Documented-API device report
-    ui/                Compose screens
+    core/readiness/    Conservative run preflight
+    core/runtime/      .drp manifest, verifier, and package store
+    core/diagnostics/  Diagnostics and analysis JSON export
+    core/util/         Formatting helpers
+    ui/                Compose screens and shared components
+  app/src/test/        JVM unit tests (no Android device required)
 native/
   pe_parser/           Portable C++17 PE parser + host tests
   jni/                 Android JNI boundary (JSON response)
   CMakeLists.txt       Android shared library and host test targets
-.github/workflows/     CI: native tests + debug APK build
-docs/                  Engineering notes
+.github/workflows/     CI: native tests, JVM tests, debug APK build
+docs/                  Engineering notes and package format
 ```
 
 The PE parser core has no Android dependencies, so it is tested on a normal
-Linux host with sanitizers in CI.
+Linux host with sanitizers in CI. The JVM test sources avoid Android stubs; the
+manifest parser, archive verifier, and JSON response parser are plain Kotlin.
 
 ## Building and testing
 
@@ -55,8 +89,9 @@ request runs:
 1. `native-tests` — configures `native/` with CMake, builds the parser tests with
    AddressSanitizer + UBSan, and runs CTest.
 2. `android` — installs Android SDK 35, build-tools 35.0.0, NDK
-   27.0.12077973, CMake 3.22.1, Gradle 8.9, builds `:app:assembleDebug`, and
-   uploads `app-debug.apk` as an artifact.
+   27.0.12077973, CMake 3.22.1, Gradle 8.9, runs
+   `:app:testDebugUnitTest`, builds `:app:assembleDebug`, and uploads
+   `app-debug.apk` as an artifact. Unit-test reports are uploaded on failure.
 
 Local host parser test (no Android SDK or Gradle required):
 
@@ -68,37 +103,46 @@ ctest --test-dir native-build --output-on-failure
 
 Local Android build (or Android Studio): JDK 17, Android SDK 35, NDK
 `27.0.12077973`, CMake `3.22.1`, Gradle 8.9. No Gradle wrapper is committed, so
-use an installed Gradle 8.9 (`cd android && gradle :app:assembleDebug`). The CI
+use an installed Gradle 8.9
+(`cd android && gradle :app:testDebugUnitTest :app:assembleDebug`). The CI
 workflow pins the same versions.
 
-## Security properties of v0.1
+## Security properties of v0.2
 
-- Imported files are untrusted input. The parser only reads bytes; it never maps
-  or executes them.
-- All offsets and lengths are bounds-checked against the real file size and
-  capped (96 sections, bounded import tables and name lengths).
-- The file is opened read-only through a content-resolver descriptor.
-- No permissions, no cloud calls, no executable downloads.
-- The analyzer is not a sandbox and does not make a malicious file safe; it only
-  reports metadata.
+- Imported executables and packages are untrusted input. The PE parser only
+  reads bytes; it never maps or executes them.
+- All PE offsets and lengths are bounds-checked and capped (96 sections, bounded
+  import tables and name lengths).
+- Package import is ZIP-only. The manifest is read first, the archive may
+  contain no undeclared files, and every path is confined to the staging
+  directory.
+- Component files are streamed into place and checked against both declared
+  size and SHA-256. A failed check aborts installation and removes staging.
+- Installed packages live under app-private `files/`, never on shared storage.
+- No permissions are requested. The app manifest contains no
+  `android.permission.*` entries.
+- The analyzer and package manager are not sandboxes and do not make a malicious
+  file safe; they report metadata and integrity only.
 
 ## Known limitations
 
+- No Windows execution engine, CPU translator, graphics layer, audio, or input
+  bridge. Run is blocked by design.
 - Static imports only: `LoadLibrary` / `GetProcAddress` dependencies are
   invisible.
 - Cancelling an analysis hides the result; the native read finishes in the
   background because JNI calls are not interrupted mid-read.
-- Recent analyses are in-memory only and are lost when the process dies.
-- Package manager, signed manifests, hash verification, exportable diagnostics,
-  and Wine/CPU translation are not implemented yet.
+- Package signatures are recorded but never verified. Integrity is not
+  authenticity.
+- No package download or resume; packages are imported through the SAF picker.
 - ARM64 only (`arm64-v8a`); 32-bit x86 execution is a separate later milestone.
 
 ## Next milestone
 
-Per the plan's Phase 3: versioned package manifest schema, signature and hash
-verification, private-storage package installation, rollback/cleanup, and tests
-for corrupt/interrupted packages. Do not start Wine integration until the
-analyzer and Android foundation are green in CI.
+Phase 4: a reproducible Wine/ARM64 build and, for x86/x64 inputs, a CPU
+translator, tested on a physical, unrooted ARM64 device. Only after that passes
+may the readiness evaluator return an unblocked launch. Until then, Run stays a
+diagnostic checklist.
 
 ## Licenses
 

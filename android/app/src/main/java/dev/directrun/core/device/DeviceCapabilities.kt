@@ -7,9 +7,29 @@ import android.os.Build
 import android.os.PowerManager
 import android.os.StatFs
 
-data class CapabilityRow(val label: String, val value: String)
+data class CapabilityRow(
+    val category: String,
+    val label: String,
+    val value: String,
+)
 
-data class DeviceReport(val rows: List<CapabilityRow>)
+data class DeviceReport(val rows: List<CapabilityRow>) {
+    val categories: List<String> get() = rows.map { it.category }.distinct()
+
+    fun categoryRows(category: String): List<CapabilityRow> =
+        rows.filter { it.category == category }
+
+    fun valueOf(label: String): String? =
+        rows.firstOrNull { it.label == label }?.value
+}
+
+object CapabilityCategory {
+    const val SYSTEM = "System"
+    const val MEMORY = "Memory and CPU"
+    const val GRAPHICS = "Graphics"
+    const val STORAGE = "Storage"
+    const val THERMAL = "Thermal"
+}
 
 /**
  * Collects only information exposed by documented Android APIs. Vendor strings
@@ -27,33 +47,98 @@ fun collectDeviceReport(context: Context): DeviceReport {
     val vulkanLevel = packageManager.hasSystemFeature(
         PackageManager.FEATURE_VULKAN_HARDWARE_LEVEL
     )
+    val vulkanCompute = packageManager.hasSystemFeature(
+        PackageManager.FEATURE_VULKAN_HARDWARE_COMPUTE
+    )
 
     val rows = mutableListOf(
-        CapabilityRow("Device", "${Build.MANUFACTURER} ${Build.MODEL}"),
-        CapabilityRow("Android", "Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})"),
-        CapabilityRow("Supported ABIs", Build.SUPPORTED_ABIS.joinToString(", ")),
-        CapabilityRow("CPU cores", Runtime.getRuntime().availableProcessors().toString()),
-        CapabilityRow("RAM", formatBytes(memoryInfo.totalMem)),
+        CapabilityRow(CapabilityCategory.SYSTEM, "Device", "${Build.MANUFACTURER} ${Build.MODEL}"),
         CapabilityRow(
+            CapabilityCategory.SYSTEM,
+            "Android",
+            "Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})",
+        ),
+        CapabilityRow(
+            CapabilityCategory.SYSTEM,
+            "Security patch",
+            Build.VERSION.SECURITY_PATCH.ifBlank { "Not reported" },
+        ),
+        CapabilityRow(
+            CapabilityCategory.SYSTEM,
+            "Supported ABIs",
+            Build.SUPPORTED_ABIS.joinToString(", "),
+        ),
+        CapabilityRow(
+            CapabilityCategory.SYSTEM,
+            "64-bit ABIs",
+            Build.SUPPORTED_64_BIT_ABIS.joinToString(", ").ifBlank { "None reported" },
+        ),
+        CapabilityRow(
+            CapabilityCategory.MEMORY,
+            "CPU cores",
+            Runtime.getRuntime().availableProcessors().toString(),
+        ),
+        CapabilityRow(CapabilityCategory.MEMORY, "RAM", formatBytes(memoryInfo.totalMem)),
+        CapabilityRow(
+            CapabilityCategory.MEMORY,
+            "Memory class",
+            "${activityManager.memoryClass} MiB",
+        ),
+        CapabilityRow(
+            CapabilityCategory.MEMORY,
+            "Low-RAM device",
+            if (activityManager.isLowRamDevice) "Reported yes" else "Reported no",
+        ),
+        CapabilityRow(
+            CapabilityCategory.MEMORY,
+            "Low-memory threshold",
+            formatBytes(memoryInfo.threshold),
+        ),
+        CapabilityRow(
+            CapabilityCategory.GRAPHICS,
             "OpenGL ES",
             activityManager.deviceConfigurationInfo.glEsVersion.ifBlank { "Not reported" },
         ),
         CapabilityRow(
+            CapabilityCategory.GRAPHICS,
             "Vulkan hardware",
             if (vulkanVersion) "Reported available" else "Not reported",
         ),
         CapabilityRow(
+            CapabilityCategory.GRAPHICS,
             "Vulkan feature level",
             if (vulkanLevel) "Reported available" else "Not reported",
         ),
-        CapabilityRow("App storage free", formatBytes(storage.availableBytes)),
+        CapabilityRow(
+            CapabilityCategory.GRAPHICS,
+            "Vulkan compute",
+            if (vulkanCompute) "Reported available" else "Not reported",
+        ),
+        CapabilityRow(
+            CapabilityCategory.STORAGE,
+            "App storage free",
+            formatBytes(storage.availableBytes),
+        ),
+        CapabilityRow(
+            CapabilityCategory.STORAGE,
+            "App storage total",
+            formatBytes(storage.totalBytes),
+        ),
     )
 
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
         val powerManager = context.getSystemService(Context.POWER_SERVICE) as PowerManager
-        rows += CapabilityRow("Thermal status", thermalStatusName(powerManager.currentThermalStatus))
+        rows += CapabilityRow(
+            CapabilityCategory.THERMAL,
+            "Thermal status",
+            thermalStatusName(powerManager.currentThermalStatus),
+        )
     } else {
-        rows += CapabilityRow("Thermal status", "Not available on this Android version")
+        rows += CapabilityRow(
+            CapabilityCategory.THERMAL,
+            "Thermal status",
+            "Not available on this Android version",
+        )
     }
 
     return DeviceReport(rows)

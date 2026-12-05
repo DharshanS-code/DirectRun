@@ -3,76 +3,151 @@ package dev.directrun
 import android.app.Application
 import android.content.ContentResolver
 import android.net.Uri
+import android.os.Build
+import android.os.StatFs
 import android.provider.OpenableColumns
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import dev.directrun.core.analysis.AnalysisStore
+import dev.directrun.core.analysis.AnalysisView
+import dev.directrun.core.device.DeviceReport
+import dev.directrun.core.device.StorageSnapshot
+import dev.directrun.core.device.collectDeviceReport
+import dev.directrun.core.diagnostics.DiagnosticsBuilder
 import dev.directrun.core.pe.AnalysisOutcome
+import dev.directrun.core.pe.PeAnalysis
 import dev.directrun.core.pe.PeAnalyzer
+import dev.directrun.core.readiness.RunReadiness
+import dev.directrun.core.readiness.RunReadinessEvaluator
+import dev.directrun.core.runtime.InstalledRuntimePackage
+import dev.directrun.core.runtime.RuntimeInstallException
+import dev.directrun.core.runtime.RuntimeManifestParser
+import dev.directrun.core.runtime.RuntimePackageStore
+import dev.directrun.core.util.safeExportName
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.File
+import java.io.FileOutputStream
+import java.io.IOException
+import java.util.UUID
 
-sealed interface Screen {
-    data object Home : Screen
-    data object Analyzing : Screen
-    data object Result : Screen
-    data object Device : Screen
+enum class Tab { HOME, LIBRARY, RUNTIME, SETTINGS }
+
+sealed interface Overlay {
+    data object Analyzing : Overlay
+    data object Analysis : Overlay
+    data object Preflight : Overlay
+    data object Device : Overlay
 }
 
-data class AnalysisView(
-    val name: String,
-    val sizeBytes: Long,
-    val outcome: AnalysisOutcome,
+data class Busy(val label: String)
+
+data class UiMessage(val id: Long, val text: String, val isError: Boolean)
+
+data class PackageNotice(val title: String, val details: List<String>, val isError: Boolean)
+
+data class ExportRequest(
+    val id: Long,
+    val fileName: String,
+    val mimeType: String,
+    val content: String,
 )
 
 private data class FileMetadata(val name: String, val sizeBytes: Long)
 
 class AppViewModel(application: Application) : AndroidViewModel(application) {
-    var screen by mutableStateOf<Screen>(Screen.Home)
+    private val analysisStore = AnalysisStore(application)
+    private val packageStore = RuntimePackageStore(application)
+
+    var tab by mutableStateOf(Tab.HOME)
         private set
-    var current by mutableStateOf<AnalysisView?>(null)
+    var overlay by mutableStateOf<Overlay?>(null)
         private set
-    var pendingName by mutableStateOf<String?>(null)
+    var currentAnalysis by mutableStateOf<AnalysisView?>(null)
         private set
-    var recent by mutableStateOf<List<AnalysisView>>(emptyList())
+    var analyses by mutableStateOf<List<AnalysisView>>(emptyList())
+        private set
+    var readiness by mutableStateOf<RunReadiness?>(null)
+        private set
+    var deviceReport by mutableStateOf<DeviceReport?>(null)
+        private set
+    var installedPackages by mutableStateOf<List<InstalledRuntimePackage>>(emptyList())
+        private set
+    var storage by mutableStateOf<StorageSnapshot?>(null)
+        private set
+    var analyzingName by mutableStateOf<String?>(null)
+        private set
+    var busy by mutableStateOf<Busy?>(null)
+        private set
+    var message by mutableStateOf<UiMessage?>(null)
+        private set
+    var packageNotice by mutableStateOf<PackageNotice?>(null)
+        private set
+    var exportRequest by mutableStateOf<ExportRequest?>(null)
         private set
 
     private var analysisJob: Job? = null
+    private var nextEventId = 0L
 
-    fun navigateHome() {
-        analysisJob?.cancel()
-        screen = Screen.Home
+    init {
+        analyses = analysisStore.load()
+        viewModelScope.launch {
+            deviceReport = withContext(Dispatchers.IO) {
+                runCatching { collectDeviceReport(getApplication()) }.getOrNull()
+            }
+            reloadRuntime()
+        }
     }
 
-    fun openDeviceReport() {
-        screen = Screen.Device
+    fun selectTab(next: Tab) {
+        if (overlay == Overlay.Analyzing) cancelAnalysis()
+        overlay = null
+        tab = next
+        if (next == Tab.RUNTIME) {
+            viewModelScope.launch { reloadRuntime() }
+        }
     }
 
-    fun openRecent(view: AnalysisView) {
-        current = view
-        screen = Screen.Result
+    fun refreshAll() {
+        analyses = analysisStore.load()
+        viewModelScope.launch {
+            if (deviceReport == null) {
+                deviceReport = withContext(Dispatchers.IO) {
+                    runCatching { collectDeviceReport(getApplication()) }.getOrNull()
+                }
+            }
+            reloadRuntime()
+        }
     }
 
-    fun cancelAnalysis() {
-        analysisJob?.cancel()
-        screen = Screen.Home
+    fun dismissOverlay() {
+        if (overlay == Overlay.Analyzing) cancelAnalysis() else overlay = null
+    }
+
+    fun back() {
+        if (overlay != null) {
+            dismissOverlay()
+        } else if (tab != Tab.HOME) {
+            tab = Tab.HOME
+        }
     }
 
     fun analyze(uri: Uri) {
         analysisJob?.cancel()
+        overlay = Overlay.Analyzing
+        analyzingName = null
         analysisJob = viewModelScope.launch {
-            screen = Screen.Analyzing
-            pendingName = null
-
             val resolver = getApplication<Application>().contentResolver
             val metadata = withContext(Dispatchers.IO) { readMetadata(resolver, uri) }
             if (!isActive) return@launch
-            pendingName = metadata.name
+            analyzingName = metadata.name
 
             val outcome = withContext(Dispatchers.IO) {
                 runCatching { openAndAnalyze(resolver, uri) }
@@ -82,13 +157,348 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             }
             if (!isActive) return@launch
 
-            val view = AnalysisView(metadata.name, metadata.sizeBytes, outcome)
-            current = view
-            recent = (listOf(view) + recent.filterNot {
+            val view = AnalysisView(
+                id = UUID.randomUUID().toString(),
+                name = metadata.name,
+                sizeBytes = metadata.sizeBytes,
+                analyzedAt = System.currentTimeMillis(),
+                outcome = outcome,
+            )
+            currentAnalysis = view
+            readiness = null
+            analyses = (listOf(view) + analyses.filterNot {
                 it.name == view.name && it.sizeBytes == view.sizeBytes
-            }).take(MAX_RECENT)
-            screen = Screen.Result
+            }).take(MAX_HISTORY)
+            withContext(Dispatchers.IO) { analysisStore.save(analyses) }
+            overlay = Overlay.Analysis
         }
+    }
+
+    fun cancelAnalysis() {
+        analysisJob?.cancel()
+        analyzingName = null
+        overlay = null
+    }
+
+    fun openAnalysis(view: AnalysisView) {
+        currentAnalysis = view
+        readiness = null
+        overlay = Overlay.Analysis
+    }
+
+    fun openLatestAnalysis() {
+        val latest = currentAnalysis ?: analyses.firstOrNull() ?: return
+        openAnalysis(latest)
+    }
+
+    fun quickRun() {
+        val candidate = currentAnalysis?.takeIf {
+            it.outcome is AnalysisOutcome.Success
+        } ?: analyses.firstOrNull { it.outcome is AnalysisOutcome.Success }
+        if (candidate == null) {
+            notify("Inspect an executable first. Run readiness needs a parsed file.", true)
+            return
+        }
+        openRunPreflight(candidate)
+    }
+
+    fun openRunPreflight() {
+        val view = currentAnalysis ?: return
+        openRunPreflight(view)
+    }
+
+    fun openRunPreflight(view: AnalysisView) {
+        val analysis = (view.outcome as? AnalysisOutcome.Success)?.analysis
+        if (analysis == null) {
+            notify("This analysis failed, so no readiness check is possible.", true)
+            return
+        }
+        val report = deviceReport ?: runCatching {
+            collectDeviceReport(getApplication())
+        }.getOrNull().also { deviceReport = it }
+        val abis = report?.valueOf("Supported ABIs")
+            ?.split(", ")
+            ?.filter { it.isNotBlank() }
+            ?: Build.SUPPORTED_ABIS.toList()
+        readiness = RunReadinessEvaluator.evaluate(
+            analysis = analysis,
+            supportedAbis = abis,
+            installedPackages = installedPackages.map { it.manifest },
+            androidSdk = Build.VERSION.SDK_INT,
+        )
+        currentAnalysis = view
+        overlay = Overlay.Preflight
+    }
+
+    fun openDeviceReport() {
+        overlay = Overlay.Device
+    }
+
+    fun installPackage(uri: Uri) {
+        if (busy != null) return
+        viewModelScope.launch {
+            busy = Busy("Copying package")
+            val resolver = getApplication<Application>().contentResolver
+            var temp: File? = null
+            try {
+                val metadata = withContext(Dispatchers.IO) { readMetadata(resolver, uri) }
+                val copied = withContext(Dispatchers.IO) {
+                    copyPackageToCache(resolver, uri)
+                }
+                temp = copied
+                busy = Busy("Verifying package")
+                val report = withContext(Dispatchers.IO) {
+                    packageStore.install(copied, metadata.name)
+                }
+                reloadRuntime()
+                packageNotice = PackageNotice(
+                    title = "Installed ${report.manifest.id} ${report.manifest.version}",
+                    details = listOf(
+                        "${report.manifest.name} for ${report.manifest.architecture}.",
+                        "Signature: ${report.signatureStatus}.",
+                    ) + report.warnings,
+                    isError = false,
+                )
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                packageNotice = PackageNotice(
+                    title = "Package not installed",
+                    details = listOf(error.message ?: "The package could not be installed."),
+                    isError = true,
+                )
+            } finally {
+                temp?.let { file -> withContext(Dispatchers.IO) { file.delete() } }
+                busy = null
+                refreshStorage()
+            }
+        }
+    }
+
+    fun verifyPackage(packageToVerify: InstalledRuntimePackage) {
+        if (busy != null) return
+        viewModelScope.launch {
+            busy = Busy("Verifying installed files")
+            try {
+                val problems = withContext(Dispatchers.IO) { packageStore.verify(packageToVerify) }
+                packageNotice = if (problems.isEmpty()) {
+                    PackageNotice(
+                        title = "Files match the manifest",
+                        details = listOf(
+                            "${packageToVerify.manifest.id} ${packageToVerify.manifest.version}",
+                            "${packageToVerify.manifest.components.size} component file(s) " +
+                                "passed the declared size and SHA-256 checks.",
+                            "Integrity is not authenticity. Signatures are still not verified.",
+                        ),
+                        isError = false,
+                    )
+                } else {
+                    PackageNotice(
+                        title = "Integrity check failed",
+                        details = problems,
+                        isError = true,
+                    )
+                }
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                packageNotice = PackageNotice(
+                    title = "Verification failed",
+                    details = listOf(error.message ?: "Unknown error."),
+                    isError = true,
+                )
+            } finally {
+                busy = null
+            }
+        }
+    }
+
+    fun removePackage(packageToRemove: InstalledRuntimePackage) {
+        if (busy != null) return
+        viewModelScope.launch {
+            busy = Busy("Removing package files")
+            try {
+                withContext(Dispatchers.IO) { packageStore.remove(packageToRemove) }
+                reloadRuntime()
+                notify(
+                    "Removed ${packageToRemove.manifest.id} " +
+                        "${packageToRemove.manifest.version}.",
+                    false,
+                )
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                packageNotice = PackageNotice(
+                    title = "Could not remove package",
+                    details = listOf(error.message ?: "Unknown error."),
+                    isError = true,
+                )
+            } finally {
+                busy = null
+                refreshStorage()
+            }
+        }
+    }
+
+    fun rollbackPackage(packageToRollback: InstalledRuntimePackage) {
+        if (busy != null) return
+        viewModelScope.launch {
+            busy = Busy("Switching active version")
+            val switched = withContext(Dispatchers.IO) {
+                packageStore.rollback(packageToRollback)
+            }
+            reloadRuntime()
+            busy = null
+            notify(
+                if (switched) {
+                    "Active version for ${packageToRollback.manifest.id} was switched."
+                } else {
+                    "No previous version is available for ${packageToRollback.manifest.id}."
+                },
+                !switched,
+            )
+        }
+    }
+
+    fun deleteAnalysis(view: AnalysisView) {
+        analyses = analyses.filterNot { it.id == view.id }
+        if (currentAnalysis?.id == view.id) {
+            currentAnalysis = null
+            readiness = null
+        }
+        viewModelScope.launch(Dispatchers.IO) { analysisStore.save(analyses) }
+        notify("Removed the saved analysis for ${view.name}.", false)
+    }
+
+    fun clearHistory() {
+        analyses = emptyList()
+        currentAnalysis = null
+        readiness = null
+        viewModelScope.launch(Dispatchers.IO) { analysisStore.save(emptyList()) }
+        notify("Analysis history cleared. Runtime packages were not touched.", false)
+    }
+
+    fun exportDiagnostics() {
+        viewModelScope.launch {
+            val content = withContext(Dispatchers.IO) {
+                DiagnosticsBuilder.buildDiagnostics(
+                    appVersion = BuildConfig.VERSION_NAME,
+                    device = deviceReport ?: runCatching {
+                        collectDeviceReport(getApplication())
+                    }.getOrNull(),
+                    analyses = analyses,
+                    packages = installedPackages,
+                    storage = storage,
+                )
+            }
+            val id = ++nextEventId
+            exportRequest = ExportRequest(
+                id = id,
+                fileName = "directrun-diagnostics-$id.json",
+                mimeType = "application/json",
+                content = content,
+            )
+        }
+    }
+
+    fun exportAnalysis() {
+        val view = currentAnalysis ?: return
+        exportAnalysis(view)
+    }
+
+    fun exportAnalysis(view: AnalysisView) {
+        viewModelScope.launch {
+            val content = withContext(Dispatchers.IO) {
+                DiagnosticsBuilder.buildAnalysisReport(
+                    appVersion = BuildConfig.VERSION_NAME,
+                    view = view,
+                    readiness = readiness.takeIf { currentAnalysis?.id == view.id },
+                    analysis = (view.outcome as? AnalysisOutcome.Success)?.analysis,
+                )
+            }
+            val id = ++nextEventId
+            exportRequest = ExportRequest(
+                id = id,
+                fileName = "${safeExportName(view.name, "executable")}-report.json",
+                mimeType = "application/json",
+                content = content,
+            )
+        }
+    }
+
+    fun consumeExport(id: Long) {
+        if (exportRequest?.id == id) exportRequest = null
+    }
+
+    fun saveExport(uri: Uri) {
+        val request = exportRequest ?: return
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    getApplication<Application>().contentResolver
+                        .openOutputStream(uri, "wt")
+                        ?.use { output -> output.write(request.content.toByteArray(Charsets.UTF_8)) }
+                        ?: throw IOException("Could not open the selected destination.")
+                }
+            }
+            consumeExport(request.id)
+            notify(
+                if (result.isSuccess) {
+                    "Exported ${request.fileName}."
+                } else {
+                    "Export failed: ${result.exceptionOrNull()?.message ?: "unknown error"}"
+                },
+                result.isFailure,
+            )
+        }
+    }
+
+    fun clearCache() {
+        if (busy != null) return
+        viewModelScope.launch {
+            val removed = withContext(Dispatchers.IO) {
+                val cache = getApplication<Application>().cacheDir
+                val size = directorySize(cache)
+                cache.listFiles()?.forEach { it.deleteRecursively() }
+                size
+            }
+            refreshStorage()
+            notify("Cleared about ${removed / (1024 * 1024)} MiB of cache.", false)
+        }
+    }
+
+    fun dismissMessage(id: Long) {
+        if (message?.id == id) message = null
+    }
+
+    fun dismissPackageNotice() {
+        packageNotice = null
+    }
+
+    private fun notify(text: String, isError: Boolean) {
+        message = UiMessage(++nextEventId, text, isError)
+    }
+
+    private suspend fun reloadRuntime() {
+        val packages = withContext(Dispatchers.IO) { packageStore.installedPackages() }
+        val snapshot = withContext(Dispatchers.IO) { buildStorageSnapshot() }
+        installedPackages = packages
+        storage = snapshot
+    }
+
+    private suspend fun refreshStorage() {
+        val snapshot = withContext(Dispatchers.IO) { buildStorageSnapshot() }
+        storage = snapshot
+    }
+
+    private fun buildStorageSnapshot(): StorageSnapshot {
+        val cache = directorySize(getApplication<Application>().cacheDir)
+        val free = StatFs(getApplication<Application>().filesDir.absolutePath).availableBytes
+        return StorageSnapshot(
+            packageBytes = packageStore.storageBytes(),
+            cacheBytes = cache,
+            freeBytes = free,
+        )
     }
 
     private fun openAndAnalyze(resolver: ContentResolver, uri: Uri): AnalysisOutcome {
@@ -123,7 +533,56 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         return FileMetadata(name, size)
     }
 
+    /**
+     * Copies the user-selected package into an app cache file because ZIP
+     * random access needs a real file. The source is never modified.
+     */
+    private fun copyPackageToCache(resolver: ContentResolver, uri: Uri): File {
+        val directory = File(getApplication<Application>().cacheDir, "package-imports")
+        if (!directory.isDirectory && !directory.mkdirs()) {
+            throw IOException("Could not create a temporary package directory.")
+        }
+        val target = File(directory, "import-${UUID.randomUUID()}.drp")
+        val limit = RuntimeManifestParser.MAX_TOTAL_BYTES + MAX_ARCHIVE_OVERHEAD_BYTES
+        val available = StatFs(directory.absolutePath).availableBytes
+        val input = resolver.openInputStream(uri)
+            ?: throw IOException("Could not open the selected package.")
+        try {
+            input.use { source ->
+                FileOutputStream(target).use { output ->
+                    val buffer = ByteArray(64 * 1024)
+                    var total = 0L
+                    while (true) {
+                        val read = source.read(buffer)
+                        if (read < 0) break
+                        total += read
+                        if (total > limit) {
+                            throw RuntimeInstallException("Package exceeds the size limit.")
+                        }
+                        if (total > available) {
+                            throw RuntimeInstallException("Not enough free storage for the package.")
+                        }
+                        output.write(buffer, 0, read)
+                    }
+                }
+            }
+            return target
+        } catch (error: Exception) {
+            target.delete()
+            throw error
+        }
+    }
+
+    private fun directorySize(directory: File): Long {
+        var total = 0L
+        for (child in directory.listFiles().orEmpty()) {
+            total += if (child.isDirectory) directorySize(child) else child.length()
+        }
+        return total
+    }
+
     private companion object {
-        const val MAX_RECENT = 10
+        const val MAX_HISTORY = 30
+        const val MAX_ARCHIVE_OVERHEAD_BYTES = 512L * 1024 * 1024
     }
 }

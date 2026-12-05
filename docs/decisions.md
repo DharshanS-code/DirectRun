@@ -1,11 +1,11 @@
-# v0.1 design decisions and limits
+# v0.2 design decisions and limits
 
-## Analyzer before runtime
+## Analyzer and package manager before runtime
 
-The first milestone ships an analyzer and package-manager foundation, not a
-Windows runtime. This produces a real, testable APK, validates the Kotlin/NDK
-pipeline, and avoids claiming compatibility before any Wine execution test
-exists on a physical unrooted ARM64 device.
+The milestone ships a working analyzer, a versioned package format, and a
+readiness preflight, not a Windows runtime. This produces a real, testable APK
+and avoids claiming compatibility before any Wine execution test exists on a
+physical unrooted ARM64 device.
 
 ## Portable parser core
 
@@ -16,32 +16,72 @@ third-party executables are committed.
 
 ## JSON at the JNI boundary
 
-The native analyzer returns a JSON string, parsed with Android's built-in
-`org.json`. This keeps the boundary small and avoids hand-written JNI object
-construction for a read-only report. All strings and numbers are produced from
-validated, bounded data.
+The native analyzer returns a JSON string. Kotlin parses it into domain objects
+and a small JVM test suite exercises the parser without loading the native
+library or the Android framework. This keeps the boundary small and avoids
+handwritten JNI object construction.
+
+Milestone note: the Android-side JSON parser uses Gson rather than
+`org.json`, because `org.json` methods are stubs in local JVM unit tests. Gson
+also serializes the persisted history and package pointer book.
 
 ## Untrusted input rules
 
-- Every read is bounds-checked against the real file size.
+- Every PE read is bounds-checked against the real file size.
 - Section and import counts, name lengths, and total symbols are capped.
 - The analyzer never maps or executes the file and never trusts PE-declared
   offsets without validation.
 - Static import analysis is explicitly presented as incomplete: dynamic
   `LoadLibrary`/`GetProcAddress` dependencies are not discovered.
 
+## Runtime packages
+
+Format: `directrun.runtime-package/v1`, a ZIP whose `manifest.json` declares
+exactly the component files and their SHA-256 digests. See
+`runtime-package-format.md`.
+
+Deliberate rules:
+
+- **Declared files only.** A ZIP with an undeclared member is rejected rather
+  than ignored, so a package cannot smuggle extra payload into the install
+  directory.
+- **Path validation twice.** The manifest validator rejects absolute paths,
+  `..`, empty segments, backslashes, colons, reserved names, and duplicates
+  ignoring case. Extraction re-checks canonical containment.
+- **Atomic install.** Files are extracted into `.staging-<uuid>` and the
+  directory is renamed into place only after every component passes size and
+  digest checks. Failure deletes staging.
+- **App-private storage only.** Packages live under `files/runtime/packages/`.
+  Removal re-checks canonical containment before deleting.
+- **Integrity is not authenticity.** A signature block can be parsed, but this
+  milestone does not verify it and never labels a package trusted. The UI says
+  "Unsigned" or "Signature unverified" in every case.
+- **No execution.** Activating a package changes active/previous pointers. It
+  does not load a library, start a process, or configure Wine.
+
+## Readiness is conservative by construction
+
+`RunReadinessEvaluator` always adds the blocker "No Windows execution engine is
+integrated in this build" and returns `canLaunch = false`. CPU and subsystem
+checks can pass, but the absence of a Windows API layer is enough to block. The
+UI exposes a disabled Start button and states that no process was created.
+
+Returning a "ready" result without a real engine would be a fabricated
+compatibility claim, which the project forbids. Compatibility labels are limited
+to "Not tested" (ARM64) and "Known limitation" (x86/x64 and unknown machines).
+
 ## Build authority
 
-GitHub Actions builds the APK and runs native tests. Termux/sandbox builds are
-not the source of truth. The workflow pins Gradle 8.9, AGP 8.7.3, Kotlin 2.0.21,
-SDK 35, NDK 27.0.12077973, and CMake 3.22.1. No Gradle wrapper is committed;
-CI installs the pinned Gradle version.
+GitHub Actions builds the APK and runs native and JVM tests. Termux/sandbox
+builds are not the source of truth. The workflow pins Gradle 8.9, AGP 8.7.3,
+Kotlin 2.0.21, SDK 35, NDK 27.0.12077973, and CMake 3.22.1. No Gradle wrapper is
+committed; CI installs the pinned Gradle version.
 
 ## Deferred to later milestones
 
-- Signed package manifests, hash verification, download/resume, atomic install,
-  rollback, and cleanup (Phase 3).
-- Exportable diagnostic reports.
-- Recent-analysis persistence.
+- Wine integration and device-tested execution (Phase 4).
+- CPU translation for x86 and x86-64.
+- Signature trust: key distribution, rotation, revocation, and verification.
+- Package download/resume. Import currently requires a user-selected file.
 - True cancellation of an in-flight native parse.
-- Wine, CPU translation, graphics, audio, input, and application windows.
+- Graphics, audio, input, and application windows.

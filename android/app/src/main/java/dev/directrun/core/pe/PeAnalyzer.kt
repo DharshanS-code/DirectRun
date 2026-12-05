@@ -1,6 +1,7 @@
 package dev.directrun.core.pe
 
-import org.json.JSONObject
+import com.google.gson.Gson
+import com.google.gson.JsonParser
 
 data class PeSection(
     val name: String,
@@ -28,7 +29,23 @@ data class PeAnalysis(
     val sections: List<PeSection>,
     val imports: List<PeImport>,
     val warnings: List<String>,
-)
+) {
+    val isGuiSubsystem: Boolean get() = subsystem == SUBSYSTEM_WINDOWS_GUI
+    val isConsoleSubsystem: Boolean get() = subsystem == SUBSYSTEM_WINDOWS_CUI
+    val importedSymbolCount: Int get() = imports.sumOf { it.functions.size }
+    val importedDllCount: Int get() = imports.size
+
+    companion object {
+        const val SUBSYSTEM_WINDOWS_GUI = 2
+        const val SUBSYSTEM_WINDOWS_CUI = 3
+    }
+}
+
+object PeMachine {
+    const val I386 = 0x014C
+    const val AMD64 = 0x8664
+    const val ARM64 = 0xAA64
+}
 
 sealed interface AnalysisOutcome {
     data class Success(val analysis: PeAnalysis) : AnalysisOutcome
@@ -46,30 +63,36 @@ object PeAnalyzer {
 
     private external fun nativeAnalyze(fileDescriptor: Int): String
 
-    fun analyze(fileDescriptor: Int): AnalysisOutcome = parse(nativeAnalyze(fileDescriptor))
+    fun analyze(fileDescriptor: Int): AnalysisOutcome =
+        PeResponseParser.parse(nativeAnalyze(fileDescriptor))
+}
 
-    internal fun parse(raw: String): AnalysisOutcome {
+/**
+ * Parses the JSON produced by `native/jni/directrun_jni.cpp`. Kept separate
+ * from [PeAnalyzer] so JVM unit tests can exercise it without loading the
+ * Android native library.
+ */
+internal object PeResponseParser {
+    private val gson = Gson()
+
+    fun parse(raw: String): AnalysisOutcome {
         return try {
-            val json = JSONObject(raw)
-            if (!json.optBoolean("ok", false)) {
-                AnalysisOutcome.Failure(json.optString("error", "Analysis failed."))
+            val root = JsonParser.parseString(raw).asJsonObject
+            val ok = root.get("ok")?.takeIf { it.isJsonPrimitive }?.asBoolean ?: false
+            if (!ok) {
+                val message = root.get("error")
+                    ?.takeIf { it.isJsonPrimitive }
+                    ?.asString
+                    ?.takeIf { it.isNotBlank() }
+                    ?: "Analysis failed."
+                AnalysisOutcome.Failure(message)
             } else {
-                AnalysisOutcome.Success(
-                    PeAnalysis(
-                        fileSize = json.optLong("fileSize"),
-                        format = json.optString("format", "Unknown"),
-                        machine = json.optInt("machine"),
-                        architecture = json.optString("architecture", "Unknown"),
-                        subsystem = json.optInt("subsystem"),
-                        subsystemName = json.optString("subsystemName", "Unknown"),
-                        imageBase = json.optString("imageBase", "unknown"),
-                        sectionCount = json.optInt("sectionCount"),
-                        characteristics = json.optInt("characteristics"),
-                        sections = json.optJSONArray("sections").toSections(),
-                        imports = json.optJSONArray("imports").toImports(),
-                        warnings = json.optJSONArray("warnings").toStringList(),
-                    )
-                )
+                val native = gson.fromJson(root, NativeAnalysis::class.java)
+                if (native == null) {
+                    AnalysisOutcome.Failure("The analyzer returned an empty response.")
+                } else {
+                    AnalysisOutcome.Success(native.toDomain())
+                }
             }
         } catch (error: Throwable) {
             AnalysisOutcome.Failure(
@@ -77,34 +100,60 @@ object PeAnalyzer {
             )
         }
     }
-}
 
-private fun org.json.JSONArray?.toSections(): List<PeSection> {
-    if (this == null) return emptyList()
-    return (0 until length()).map { index ->
-        val section = getJSONObject(index)
-        PeSection(
-            name = section.optString("name"),
-            virtualAddress = section.optLong("virtualAddress"),
-            virtualSize = section.optLong("virtualSize"),
-            rawSize = section.optLong("rawSize"),
+    private data class NativeAnalysis(
+        val fileSize: Long = 0,
+        val format: String? = null,
+        val machine: Int = 0,
+        val architecture: String? = null,
+        val subsystem: Int = 0,
+        val subsystemName: String? = null,
+        val imageBase: String? = null,
+        val sectionCount: Int = 0,
+        val characteristics: Int = 0,
+        val sections: List<NativeSection>? = null,
+        val imports: List<NativeImport>? = null,
+        val warnings: List<String>? = null,
+    ) {
+        fun toDomain(): PeAnalysis = PeAnalysis(
+            fileSize = fileSize,
+            format = format?.takeIf { it.isNotBlank() } ?: "Unknown",
+            machine = machine,
+            architecture = architecture?.takeIf { it.isNotBlank() } ?: "Unknown",
+            subsystem = subsystem,
+            subsystemName = subsystemName?.takeIf { it.isNotBlank() } ?: "Unknown",
+            imageBase = imageBase?.takeIf { it.isNotBlank() } ?: "Unknown",
+            sectionCount = sectionCount,
+            characteristics = characteristics,
+            sections = sections.orEmpty().map { it.toDomain() },
+            imports = imports.orEmpty().map { it.toDomain() },
+            warnings = warnings.orEmpty(),
         )
     }
-}
 
-private fun org.json.JSONArray?.toImports(): List<PeImport> {
-    if (this == null) return emptyList()
-    return (0 until length()).map { index ->
-        val entry = getJSONObject(index)
-        PeImport(
-            dll = entry.optString("dll"),
-            functions = entry.optJSONArray("functions").toStringList(),
-            truncated = entry.optBoolean("truncated", false),
+    private data class NativeSection(
+        val name: String? = null,
+        val virtualAddress: Long = 0,
+        val virtualSize: Long = 0,
+        val rawSize: Long = 0,
+    ) {
+        fun toDomain() = PeSection(
+            name = name.orEmpty(),
+            virtualAddress = virtualAddress,
+            virtualSize = virtualSize,
+            rawSize = rawSize,
         )
     }
-}
 
-private fun org.json.JSONArray?.toStringList(): List<String> {
-    if (this == null) return emptyList()
-    return (0 until length()).map { getString(it) }
+    private data class NativeImport(
+        val dll: String? = null,
+        val functions: List<String>? = null,
+        val truncated: Boolean = false,
+    ) {
+        fun toDomain() = PeImport(
+            dll = dll.orEmpty(),
+            functions = functions.orEmpty(),
+            truncated = truncated,
+        )
+    }
 }
