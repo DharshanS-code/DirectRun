@@ -12,18 +12,11 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Block
-import androidx.compose.material.icons.rounded.CheckCircle
-import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.Lock
-import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -32,9 +25,11 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import dev.directrun.AppViewModel
 import dev.directrun.Tab
+import dev.directrun.core.engine.EnginePlan
 import dev.directrun.core.readiness.CheckState
 import dev.directrun.core.readiness.ReadinessCheck
 import dev.directrun.core.readiness.RunReadiness
@@ -53,38 +48,9 @@ fun RunPreflightScreen(
         onBack = onBack,
         bottomBar = {
             if (readiness != null) {
-                Surface(
-                    color = MaterialTheme.colorScheme.surface,
-                    tonalElevation = 4.dp,
-                ) {
-                    Column(Modifier.padding(horizontal = 20.dp, vertical = 14.dp)) {
-                        Button(
-                            onClick = {},
-                            enabled = false,
-                            modifier = Modifier.fillMaxWidth(),
-                        ) {
-                            Icon(Icons.Rounded.Lock, contentDescription = null)
-                            Spacer(Modifier.width(8.dp))
-                            Text("Start unavailable")
-                        }
-                        Spacer(Modifier.height(8.dp))
-                        OutlinedButton(
-                            onClick = { viewModel.selectTab(Tab.RUNTIME) },
-                            modifier = Modifier.fillMaxWidth(),
-                        ) {
-                            Icon(Icons.Rounded.Layers, contentDescription = null)
-                            Spacer(Modifier.width(8.dp))
-                            Text("Open runtime manager")
-                        }
-                        Spacer(Modifier.height(6.dp))
-                        Text(
-                            "No process was created. No execution result exists.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                    }
-                }
+                PreflightBottomBar(
+                    onOpenRuntime = { viewModel.selectTab(Tab.RUNTIME) },
+                )
             }
         },
     ) { padding ->
@@ -95,7 +61,6 @@ fun RunPreflightScreen(
             ) {
                 item {
                     EmptyPanel(
-                        icon = Icons.Rounded.Info,
                         title = "No readiness check yet",
                         message = "Open a successfully parsed executable first.",
                         actionLabel = "Back",
@@ -106,64 +71,50 @@ fun RunPreflightScreen(
             return@OverlayScaffold
         }
 
+        val passed = readiness.checks.count { it.state == CheckState.PASS }
+        val blocked = readiness.checks.count { it.state == CheckState.FAIL }
+        val unknown = readiness.checks.count {
+            it.state == CheckState.UNKNOWN || it.state == CheckState.NOT_APPLICABLE
+        }
+
         LazyColumn(
             modifier = Modifier.fillMaxSize().padding(padding),
-            contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 20.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
+            contentPadding = PaddingValues(
+                start = 20.dp,
+                end = 20.dp,
+                top = 16.dp,
+                bottom = 24.dp,
+            ),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             item {
-                GradientHero {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        StatusPill(
-                            "Blocked",
-                            Tone.DANGER,
-                            icon = Icons.Rounded.Block,
-                        )
-                        Spacer(Modifier.width(8.dp))
-                        StatusPill(readiness.compatibilityLabel, Tone.WARNING)
+                Column {
+                    Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                        StatusWord("Blocked", Tone.DANGER)
+                        StatusWord(readiness.compatibilityLabel, Tone.WARNING)
                     }
-                    Spacer(Modifier.height(14.dp))
+                    Spacer(Modifier.height(12.dp))
                     Text(
                         readiness.headline,
-                        style = MaterialTheme.typography.headlineSmall,
+                        style = MaterialTheme.typography.headlineMedium,
                     )
-                    Spacer(Modifier.height(6.dp))
+                    Spacer(Modifier.height(8.dp))
                     Text(
                         readiness.summary,
                         style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = Dusk.Ink2,
                     )
                 }
             }
 
             item {
-                val passed = readiness.checks.count { it.state == CheckState.PASS }
-                val blocked = readiness.checks.count { it.state == CheckState.FAIL }
-                val unknown = readiness.checks.count {
-                    it.state == CheckState.UNKNOWN || it.state == CheckState.NOT_APPLICABLE
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    StatTile(
-                        "Passed",
-                        passed.toString(),
-                        Icons.Rounded.CheckCircle,
-                        Tone.POSITIVE,
-                        Modifier.weight(1f),
-                    )
-                    StatTile(
-                        "Blocked",
-                        blocked.toString(),
-                        Icons.Rounded.Block,
-                        Tone.DANGER,
-                        Modifier.weight(1f),
-                    )
-                    StatTile(
-                        "Unknown",
-                        unknown.toString(),
-                        Icons.Rounded.Info,
-                        Tone.WARNING,
-                        Modifier.weight(1f),
-                    )
+                SectionCard(
+                    title = "Readiness totals",
+                    subtitle = "Every check is evaluated against this device.",
+                ) {
+                    TallyRow("Passed", passed.toString(), tone = Tone.POSITIVE)
+                    TallyRow("Blocked", blocked.toString(), tone = Tone.DANGER)
+                    TallyRow("Unknown or not applicable", unknown.toString(), tone = Tone.WARNING)
                 }
             }
 
@@ -172,29 +123,25 @@ fun RunPreflightScreen(
                     SectionCard(
                         title = "Launch blockers",
                         subtitle = "All of these must be resolved by real implementations.",
-                        icon = Icons.Rounded.Block,
                     ) {
                         readiness.blockers.forEachIndexed { index, blocker ->
                             Row(
                                 verticalAlignment = Alignment.Top,
-                                modifier = Modifier.padding(vertical = 5.dp),
+                                modifier = Modifier.padding(vertical = 6.dp),
                             ) {
-                                Surface(
-                                    color = MaterialTheme.colorScheme.errorContainer,
-                                    contentColor = MaterialTheme.colorScheme.error,
-                                    shape = MaterialTheme.shapes.extraSmall,
-                                ) {
-                                    Text(
-                                        "${index + 1}",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        modifier = Modifier.padding(
-                                            horizontal = 7.dp,
-                                            vertical = 2.dp,
-                                        ),
-                                    )
-                                }
+                                Text(
+                                    "${index + 1}.",
+                                    style = MaterialTheme.typography.labelLarge.copy(
+                                        fontFeatureSettings = TabularFigures,
+                                    ),
+                                    color = Dusk.DuskRose,
+                                )
                                 Spacer(Modifier.width(10.dp))
-                                Text(blocker, style = MaterialTheme.typography.bodySmall)
+                                Text(
+                                    blocker,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = Dusk.Ink2,
+                                )
                             }
                         }
                     }
@@ -202,31 +149,51 @@ fun RunPreflightScreen(
             }
 
             item {
-                SectionHeader(title = "Checklist")
+                EnginePlanCard(viewModel.enginePlan)
             }
 
-            itemsIndexed(readiness.checks) { _, check ->
-                CheckRow(check)
+            item {
+                SectionCard(
+                    title = "Checklist",
+                    subtitle = "$passed of ${readiness.checks.size} checks pass.",
+                ) {
+                    readiness.checks.forEachIndexed { index, check ->
+                        if (index > 0) {
+                            Spacer(Modifier.height(12.dp))
+                            HorizontalDivider(
+                                thickness = Dp.Hairline,
+                                color = Dusk.GlassRule,
+                            )
+                            Spacer(Modifier.height(12.dp))
+                        }
+                        CheckRow(check)
+                    }
+                }
             }
 
             item {
                 SectionCard(
                     title = "What happens next",
                     subtitle = "The only honest path to a working Run button.",
-                    icon = Icons.Rounded.PlayArrow,
                 ) {
                     readiness.nextSteps.forEachIndexed { index, step ->
                         Row(
                             verticalAlignment = Alignment.Top,
-                            modifier = Modifier.padding(vertical = 5.dp),
+                            modifier = Modifier.padding(vertical = 6.dp),
                         ) {
                             Text(
                                 "${index + 1}.",
-                                style = MaterialTheme.typography.labelLarge,
-                                color = MaterialTheme.colorScheme.primary,
+                                style = MaterialTheme.typography.labelLarge.copy(
+                                    fontFeatureSettings = TabularFigures,
+                                ),
+                                color = Dusk.Accent,
                             )
                             Spacer(Modifier.width(10.dp))
-                            Text(step, style = MaterialTheme.typography.bodySmall)
+                            Text(
+                                step,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = Dusk.Ink2,
+                            )
                         }
                     }
                 }
@@ -237,9 +204,143 @@ fun RunPreflightScreen(
                     "This screen reports capability state. It did not create, load, or " +
                         "emulate a Windows process.",
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = Dusk.Muted,
                 )
             }
+        }
+    }
+}
+
+@Composable
+private fun PreflightBottomBar(onOpenRuntime: () -> Unit) {
+    Surface(color = Dusk.Paper) {
+        Column(Modifier.fillMaxWidth()) {
+            HorizontalDivider(thickness = Dp.Hairline, color = Dusk.Rule)
+            Column(Modifier.padding(horizontal = 20.dp, vertical = 14.dp)) {
+                Button(
+                    onClick = {},
+                    enabled = false,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = MaterialTheme.shapes.small,
+                ) {
+                    Icon(
+                        Icons.Rounded.Lock,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text("Start unavailable")
+                }
+                Spacer(Modifier.height(8.dp))
+                OutlinedButton(
+                    onClick = onOpenRuntime,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = MaterialTheme.shapes.small,
+                ) {
+                    Icon(
+                        Icons.Rounded.Layers,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text("Open runtime manager")
+                }
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    "No process was created. No execution result exists.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = Dusk.Muted,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun EnginePlanCard(plan: EnginePlan?) {
+    SectionCard(
+        title = "Engine plan",
+        subtitle = "Evaluated by the Rust host. It can only refuse.",
+    ) {
+        if (plan == null) {
+            Text(
+                "No plan was produced. The native engine library is not present in " +
+                    "this build.",
+                style = MaterialTheme.typography.bodySmall,
+                color = Dusk.Muted,
+            )
+            return@SectionCard
+        }
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            StatusWord(
+                if (plan.ready) "Ready" else "Refuses execution",
+                if (plan.ready) Tone.POSITIVE else Tone.DANGER,
+            )
+            Text(
+                "${plan.engine} ${plan.engineVersion}",
+                style = MaterialTheme.typography.labelSmall,
+                color = Dusk.Muted,
+            )
+        }
+        if (plan.reasons.isNotEmpty()) {
+            Spacer(Modifier.height(12.dp))
+            plan.reasons.forEach { reason ->
+                Row(
+                    verticalAlignment = Alignment.Top,
+                    modifier = Modifier.padding(vertical = 3.dp),
+                ) {
+                    Text(
+                        "—",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Dusk.Rule,
+                    )
+                    Spacer(Modifier.width(9.dp))
+                    Text(
+                        reason,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Dusk.Ink2,
+                    )
+                }
+            }
+        }
+        if (plan.steps.isNotEmpty()) {
+            Spacer(Modifier.height(12.dp))
+            plan.steps.forEachIndexed { index, step ->
+                if (index > 0) {
+                    Spacer(Modifier.height(10.dp))
+                    HorizontalDivider(
+                        thickness = Dp.Hairline,
+                        color = Dusk.GlassRule,
+                    )
+                    Spacer(Modifier.height(10.dp))
+                }
+                Row(verticalAlignment = Alignment.Top) {
+                    Column(Modifier.weight(1f)) {
+                        Text(step.title, style = MaterialTheme.typography.titleSmall)
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            step.detail,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = Dusk.Muted,
+                        )
+                    }
+                    Spacer(Modifier.width(12.dp))
+                    StatusWord(
+                        if (step.available) "Available" else "Missing",
+                        if (step.available) Tone.POSITIVE else Tone.DANGER,
+                    )
+                }
+            }
+        }
+        val host = plan.host
+        if (host != null) {
+            Spacer(Modifier.height(12.dp))
+            LedgerRow("Host", host.architecture, mono = true)
+            LedgerRow("Kernel", host.kernel, mono = true)
+            LedgerRow("Page size", "${host.pageSize} B", showRule = false)
         }
     }
 }
@@ -252,54 +353,27 @@ private fun CheckRow(check: ReadinessCheck) {
         CheckState.UNKNOWN -> Tone.WARNING
         CheckState.NOT_APPLICABLE -> Tone.NEUTRAL
     }
-    val icon = when (check.state) {
-        CheckState.PASS -> Icons.Rounded.CheckCircle
-        CheckState.FAIL -> Icons.Rounded.Block
-        CheckState.UNKNOWN -> Icons.Rounded.Warning
-        CheckState.NOT_APPLICABLE -> Icons.Rounded.Info
+    val label = when (check.state) {
+        CheckState.PASS -> "Pass"
+        CheckState.FAIL -> "Blocked"
+        CheckState.UNKNOWN -> "Unknown"
+        CheckState.NOT_APPLICABLE -> "Not applicable"
     }
-    Card(
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surface,
-        ),
-        border = androidx.compose.foundation.BorderStroke(
-            1.dp,
-            MaterialTheme.colorScheme.outlineVariant,
-        ),
-        modifier = Modifier.fillMaxWidth(),
-    ) {
-        Row(modifier = Modifier.padding(16.dp), verticalAlignment = Alignment.Top) {
-            Icon(
-                icon,
-                contentDescription = null,
-                tint = tone.contentColor(),
-                modifier = Modifier.size(20.dp),
+    Column(Modifier.fillMaxWidth()) {
+        Row(verticalAlignment = Alignment.Top) {
+            Text(
+                check.title,
+                style = MaterialTheme.typography.titleSmall,
+                modifier = Modifier.weight(1f),
             )
             Spacer(Modifier.width(12.dp))
-            Column(Modifier.weight(1f)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        check.title,
-                        style = MaterialTheme.typography.titleSmall,
-                        modifier = Modifier.weight(1f),
-                    )
-                    StatusPill(
-                        when (check.state) {
-                            CheckState.PASS -> "PASS"
-                            CheckState.FAIL -> "BLOCKED"
-                            CheckState.UNKNOWN -> "UNKNOWN"
-                            CheckState.NOT_APPLICABLE -> "N/A"
-                        },
-                        tone,
-                    )
-                }
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    check.detail,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
+            StatusWord(label, tone)
         }
+        Spacer(Modifier.height(4.dp))
+        Text(
+            check.detail,
+            style = MaterialTheme.typography.bodySmall,
+            color = Dusk.Muted,
+        )
     }
 }

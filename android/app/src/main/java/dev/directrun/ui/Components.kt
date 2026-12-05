@@ -2,8 +2,13 @@
 
 package dev.directrun.ui
 
+import android.provider.Settings
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -12,119 +17,120 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.ChevronRight
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
 enum class Tone { NEUTRAL, POSITIVE, WARNING, DANGER, INFO, ACCENT }
 
 @Composable
 fun Tone.contentColor(): Color = when (this) {
-    Tone.NEUTRAL -> MaterialTheme.colorScheme.onSurfaceVariant
-    Tone.POSITIVE -> SuccessGreen
-    Tone.WARNING -> WarningAmber
-    Tone.DANGER -> MaterialTheme.colorScheme.error
-    Tone.INFO -> InfoBlue
-    Tone.ACCENT -> MaterialTheme.colorScheme.primary
+    Tone.NEUTRAL -> Dusk.Muted
+    Tone.POSITIVE -> Dusk.Accent
+    Tone.WARNING -> Dusk.Apricot
+    Tone.DANGER -> Dusk.DuskRose
+    Tone.INFO -> Dusk.Ink2
+    Tone.ACCENT -> Dusk.Accent
 }
 
 @Composable
-fun Tone.containerColor(): Color = when (this) {
-    Tone.NEUTRAL -> MaterialTheme.colorScheme.surfaceVariant
-    Tone.POSITIVE -> SuccessGreen.copy(alpha = 0.16f)
-    Tone.WARNING -> WarningAmber.copy(alpha = 0.16f)
-    Tone.DANGER -> MaterialTheme.colorScheme.errorContainer
-    Tone.INFO -> InfoBlue.copy(alpha = 0.16f)
-    Tone.ACCENT -> MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
-}
+fun Tone.containerColor(): Color = contentColor().copy(alpha = 0.12f)
 
+/** A status word beside a small dot. Nothing is set in tracked capitals. */
 @Composable
-fun StatusPill(
+fun StatusWord(
     text: String,
-    tone: Tone,
+    tone: Tone = Tone.NEUTRAL,
     modifier: Modifier = Modifier,
-    icon: ImageVector? = null,
 ) {
-    Surface(
+    Row(
         modifier = modifier,
-        color = tone.containerColor(),
-        contentColor = tone.contentColor(),
-        shape = CircleShape,
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            if (icon != null) {
-                Icon(icon, contentDescription = null, modifier = Modifier.size(14.dp))
-                Spacer(Modifier.width(5.dp))
-            }
-            Text(
-                text = text,
-                style = MaterialTheme.typography.labelSmall,
-                fontWeight = FontWeight.SemiBold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
+        Box(
+            Modifier
+                .size(6.dp)
+                .clip(CircleShape)
+                .background(tone.contentColor())
+        )
+        Spacer(Modifier.width(7.dp))
+        Text(
+            text = text,
+            style = MaterialTheme.typography.labelLarge,
+            color = tone.contentColor(),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
 }
 
+/** Smoked glass with a lit top edge. No blur is claimed below Android 12. */
+fun Modifier.glassSurface(
+    shape: Shape = RoundedCornerShape(18.dp),
+): Modifier = this
+    .clip(shape)
+    .background(Dusk.Glass, shape)
+    .border(1.dp, Dusk.GlassEdge, shape)
+    .drawBehind {
+        drawLine(
+            color = Dusk.GlassLit,
+            start = Offset(0f, 1f),
+            end = Offset(size.width, 1f),
+            strokeWidth = 1.dp.toPx(),
+        )
+    }
+
 @Composable
-fun GradientHero(
+fun HeroBlock(
     modifier: Modifier = Modifier,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    val scheme = MaterialTheme.colorScheme
-    val shape = RoundedCornerShape(28.dp)
-    Box(
+    Column(
         modifier = modifier
             .fillMaxWidth()
-            .clip(shape)
-            .background(
-                Brush.linearGradient(
-                    listOf(
-                        scheme.primary.copy(alpha = 0.30f),
-                        scheme.tertiary.copy(alpha = 0.16f),
-                        scheme.surface,
-                    )
-                )
-            )
-            .border(1.dp, scheme.outlineVariant, shape)
-            .padding(22.dp)
-    ) {
-        Column(content = content)
-    }
+            .glassSurface()
+            .padding(horizontal = 20.dp, vertical = 22.dp),
+        content = content,
+    )
 }
 
 @Composable
@@ -137,117 +143,157 @@ fun SectionCard(
     contentPadding: PaddingValues = PaddingValues(18.dp),
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    Card(
-        modifier = modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surface,
-        ),
-        border = androidx.compose.foundation.BorderStroke(
-            1.dp,
-            MaterialTheme.colorScheme.outlineVariant,
-        ),
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .glassSurface()
+            .padding(contentPadding),
     ) {
-        Column(Modifier.padding(contentPadding)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                if (icon != null) {
-                    Icon(
-                        icon,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(20.dp),
-                    )
-                    Spacer(Modifier.width(10.dp))
-                }
-                Column(Modifier.weight(1f)) {
-                    Text(title, style = MaterialTheme.typography.titleMedium)
-                    if (subtitle != null) {
-                        Text(
-                            subtitle,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                }
-                trailing?.invoke()
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            if (icon != null) {
+                Icon(
+                    icon,
+                    contentDescription = null,
+                    tint = Dusk.Muted,
+                    modifier = Modifier.size(18.dp),
+                )
+                Spacer(Modifier.width(9.dp))
             }
-            Spacer(Modifier.height(12.dp))
-            content()
+            Column(Modifier.weight(1f)) {
+                Text(title, style = MaterialTheme.typography.titleMedium)
+                if (subtitle != null) {
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        subtitle,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Dusk.Muted,
+                    )
+                }
+            }
+            trailing?.invoke()
         }
+        Spacer(Modifier.height(14.dp))
+        content()
     }
 }
 
 @Composable
-fun StatTile(
-    label: String,
-    value: String,
-    icon: ImageVector,
-    tone: Tone,
-    modifier: Modifier = Modifier,
+fun SectionHeader(
+    title: String,
+    actionLabel: String? = null,
+    onAction: (() -> Unit)? = null,
 ) {
-    Card(
-        modifier = modifier,
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
-        ),
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        Column(Modifier.padding(14.dp)) {
-            Icon(
-                icon,
-                contentDescription = null,
-                tint = tone.contentColor(),
-                modifier = Modifier.size(18.dp),
-            )
-            Spacer(Modifier.height(10.dp))
-            Text(
-                value,
-                style = MaterialTheme.typography.titleLarge,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Text(
-                label,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+        Text(
+            title,
+            style = MaterialTheme.typography.titleMedium,
+            modifier = Modifier.weight(1f),
+        )
+        if (actionLabel != null && onAction != null) {
+            TextButton(onClick = onAction) {
+                Text(actionLabel, color = Dusk.Accent)
+            }
         }
     }
 }
 
 @Composable
-fun KeyValueRow(
+fun ScreenHeader(
+    title: String,
+    subtitle: String,
+    modifier: Modifier = Modifier,
+    trailing: @Composable (() -> Unit)? = null,
+) {
+    Row(
+        modifier = modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.Top,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.headlineSmall)
+            Spacer(Modifier.height(4.dp))
+            Text(
+                subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = Dusk.Muted,
+            )
+        }
+        trailing?.invoke()
+    }
+}
+
+/**
+ * A ruled row. The value uses tabular figures so columns of numbers align, and
+ * a monospaced face only where the material is an address or a symbol.
+ */
+@Composable
+fun LedgerRow(
     label: String,
     value: String,
     modifier: Modifier = Modifier,
     mono: Boolean = false,
     tone: Tone = Tone.NEUTRAL,
+    showRule: Boolean = true,
 ) {
-    Row(
-        modifier = modifier.fillMaxWidth().padding(vertical = 6.dp),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.Top,
-    ) {
-        Text(
-            label,
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.weight(1f),
-        )
-        Spacer(Modifier.width(16.dp))
-        Text(
-            value,
-            style = MaterialTheme.typography.bodyMedium.copy(
-                fontFamily = if (mono) FontFamily.Monospace else FontFamily.Default,
-                fontWeight = FontWeight.Medium,
-            ),
-            color = if (tone == Tone.NEUTRAL) {
-                MaterialTheme.colorScheme.onSurface
-            } else {
-                tone.contentColor()
-            },
-            modifier = Modifier.weight(1.4f),
-        )
+    Column(modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(vertical = 9.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.Top,
+        ) {
+            Text(
+                label,
+                style = MaterialTheme.typography.bodySmall,
+                color = Dusk.Muted,
+                modifier = Modifier.weight(1f),
+            )
+            Spacer(Modifier.width(16.dp))
+            Text(
+                value,
+                style = MaterialTheme.typography.bodyMedium.copy(
+                    fontFamily = if (mono) FontFamily.Monospace else null,
+                    fontFeatureSettings = TabularFigures,
+                    fontWeight = FontWeight.Medium,
+                ),
+                color = if (tone == Tone.NEUTRAL) Dusk.Ink else tone.contentColor(),
+                modifier = Modifier.weight(1.35f),
+            )
+        }
+        if (showRule) {
+            HorizontalDivider(thickness = Dp.Hairline, color = Dusk.GlassRule)
+        }
+    }
+}
+
+@Composable
+fun TallyRow(
+    label: String,
+    value: String,
+    modifier: Modifier = Modifier,
+    tone: Tone = Tone.NEUTRAL,
+) {
+    Column(modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(vertical = 10.dp),
+            verticalAlignment = Alignment.Bottom,
+        ) {
+            Text(
+                label,
+                style = MaterialTheme.typography.bodySmall,
+                color = Dusk.Muted,
+                modifier = Modifier.weight(1f),
+            )
+            Text(
+                value,
+                style = MaterialTheme.typography.titleLarge.copy(
+                    fontFeatureSettings = TabularFigures,
+                ),
+                color = if (tone == Tone.NEUTRAL) Dusk.Ink else tone.contentColor(),
+            )
+        }
+        HorizontalDivider(thickness = Dp.Hairline, color = Dusk.GlassRule)
     }
 }
 
@@ -257,40 +303,34 @@ fun InfoBanner(
     message: String,
     tone: Tone,
     modifier: Modifier = Modifier,
-    icon: ImageVector? = null,
     action: @Composable (() -> Unit)? = null,
 ) {
-    Surface(
-        modifier = modifier.fillMaxWidth(),
-        color = tone.containerColor(),
-        contentColor = tone.contentColor(),
-        shape = RoundedCornerShape(16.dp),
+    val accent = tone.contentColor()
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .drawBehind {
+                drawLine(
+                    color = accent,
+                    start = Offset(0.5f, 0f),
+                    end = Offset(0.5f, size.height),
+                    strokeWidth = 2.dp.toPx(),
+                )
+            }
+            .padding(start = 14.dp, top = 6.dp, bottom = 6.dp),
     ) {
-        Column(Modifier.padding(16.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                if (icon != null) {
-                    Icon(icon, contentDescription = null, modifier = Modifier.size(20.dp))
-                    Spacer(Modifier.width(8.dp))
-                }
-                Text(title, style = MaterialTheme.typography.titleSmall)
-            }
-            Spacer(Modifier.height(6.dp))
-            Text(
-                message,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.86f),
-            )
-            if (action != null) {
-                Spacer(Modifier.height(10.dp))
-                action()
-            }
+        Text(title, style = MaterialTheme.typography.titleSmall, color = Dusk.Ink)
+        Spacer(Modifier.height(4.dp))
+        Text(message, style = MaterialTheme.typography.bodySmall, color = Dusk.Muted)
+        if (action != null) {
+            Spacer(Modifier.height(8.dp))
+            action()
         }
     }
 }
 
 @Composable
 fun EmptyPanel(
-    icon: ImageVector,
     title: String,
     message: String,
     modifier: Modifier = Modifier,
@@ -298,38 +338,22 @@ fun EmptyPanel(
     onAction: (() -> Unit)? = null,
 ) {
     Column(
-        modifier = modifier
-            .fillMaxWidth()
-            .padding(vertical = 36.dp),
+        modifier = modifier.fillMaxWidth().padding(vertical = 40.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Surface(
-            shape = CircleShape,
-            color = MaterialTheme.colorScheme.surfaceVariant,
-            modifier = Modifier.size(64.dp),
-        ) {
-            Box(contentAlignment = Alignment.Center) {
-                Icon(
-                    icon,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(28.dp),
-                )
-            }
-        }
-        Spacer(Modifier.height(16.dp))
         Text(title, style = MaterialTheme.typography.titleMedium)
         Spacer(Modifier.height(6.dp))
         Text(
             message,
             style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(horizontal = 24.dp),
+            color = Dusk.Muted,
+            modifier = Modifier.padding(horizontal = 16.dp),
+            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
         )
         if (actionLabel != null && onAction != null) {
-            Spacer(Modifier.height(16.dp))
-            androidx.compose.material3.TextButton(onClick = onAction) {
-                Text(actionLabel)
+            Spacer(Modifier.height(14.dp))
+            TextButton(onClick = onAction) {
+                Text(actionLabel, color = Dusk.Accent)
             }
         }
     }
@@ -344,40 +368,87 @@ fun ClickableRow(
     leading: ImageVector? = null,
     trailing: @Composable (() -> Unit)? = null,
 ) {
-    Card(
-        onClick = onClick,
-        modifier = modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
-        ),
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(vertical = 12.dp),
     ) {
-        Row(
-            modifier = Modifier.padding(14.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
             if (leading != null) {
                 Icon(
                     leading,
                     contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(20.dp),
+                    tint = Dusk.Muted,
+                    modifier = Modifier.size(18.dp),
                 )
-                Spacer(Modifier.width(12.dp))
+                Spacer(Modifier.width(11.dp))
             }
             Column(Modifier.weight(1f)) {
                 Text(title, style = MaterialTheme.typography.titleSmall)
+                Spacer(Modifier.height(2.dp))
                 Text(
                     subtitle,
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = Dusk.Muted,
                 )
             }
-            trailing ?: Icon(
-                Icons.Rounded.ChevronRight,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+            if (trailing != null) {
+                trailing()
+            } else {
+                Icon(
+                    Icons.Rounded.ChevronRight,
+                    contentDescription = null,
+                    tint = Dusk.Muted,
+                )
+            }
         }
+        Spacer(Modifier.height(12.dp))
+        HorizontalDivider(thickness = Dp.Hairline, color = Dusk.GlassRule)
+    }
+}
+
+/** Tabs are a ruled list with a dot, never boxed segments. */
+@Composable
+fun RuledTabs(
+    labels: List<String>,
+    selectedIndex: Int,
+    onSelect: (Int) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Column(modifier.fillMaxWidth()) {
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(20.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            labels.forEachIndexed { index, label ->
+                val selected = index == selectedIndex
+                Row(
+                    modifier = Modifier
+                        .selectable(
+                            selected = selected,
+                            onClick = { onSelect(index) },
+                            role = Role.Tab,
+                        )
+                        .padding(vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(
+                        Modifier
+                            .size(if (selected) 6.dp else 4.dp)
+                            .clip(CircleShape)
+                            .background(if (selected) Dusk.Accent else Dusk.Rule)
+                    )
+                    Spacer(Modifier.width(7.dp))
+                    Text(
+                        label,
+                        style = MaterialTheme.typography.labelLarge,
+                        color = if (selected) Dusk.Ink else Dusk.Muted,
+                    )
+                }
+            }
+        }
+        HorizontalDivider(thickness = Dp.Hairline, color = Dusk.Rule)
     }
 }
 
@@ -390,48 +461,101 @@ fun OverlayScaffold(
     bottomBar: @Composable () -> Unit = {},
     content: @Composable (PaddingValues) -> Unit,
 ) {
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = {
-                    Column {
-                        Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    Surface(color = Dusk.Paper) {
+        Column(Modifier.fillMaxSize()) {
+            Column(Modifier.statusBarsPadding()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 58.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    IconButton(onClick = onBack) {
+                        Icon(
+                            Icons.AutoMirrored.Rounded.ArrowBack,
+                            contentDescription = "Back",
+                            tint = Dusk.Ink,
+                        )
+                    }
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            title,
+                            style = MaterialTheme.typography.titleMedium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
                         if (subtitle != null) {
                             Text(
                                 subtitle,
                                 style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                color = Dusk.Muted,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
                         }
                     }
-                },
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back")
-                    }
-                },
-                actions = actions,
-                windowInsets = androidx.compose.foundation.layout.WindowInsets(0, 0, 0, 0),
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.background,
-                    titleContentColor = MaterialTheme.colorScheme.onBackground,
-                ),
-            )
-        },
-        bottomBar = bottomBar,
-        containerColor = MaterialTheme.colorScheme.background,
-        contentWindowInsets = androidx.compose.foundation.layout.WindowInsets(0, 0, 0, 0),
-        content = content,
-    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        content = actions,
+                    )
+                    Spacer(Modifier.width(6.dp))
+                }
+                ThinDivider()
+            }
+            Box(Modifier.weight(1f)) {
+                content(PaddingValues(0.dp))
+            }
+            Column(Modifier.navigationBarsPadding()) {
+                bottomBar()
+            }
+        }
+    }
 }
 
 @Composable
 fun ThinDivider(modifier: Modifier = Modifier) {
     HorizontalDivider(
         modifier = modifier,
-        thickness = 1.dp,
-        color = MaterialTheme.colorScheme.outlineVariant,
+        thickness = Dp.Hairline,
+        color = Dusk.Rule,
     )
+}
+
+/** The system animator scale is the reduced-motion signal on Android. */
+@Composable
+fun rememberReducedMotion(): Boolean {
+    val context = LocalContext.current
+    return remember(context) {
+        runCatching {
+            Settings.Global.getFloat(
+                context.contentResolver,
+                Settings.Global.ANIMATOR_DURATION_SCALE,
+                1f,
+            ) == 0f
+        }.getOrDefault(false)
+    }
+}
+
+/** One reveal per screen at most, and none at all when motion is reduced. */
+@Composable
+fun Reveal(
+    modifier: Modifier = Modifier,
+    content: @Composable () -> Unit,
+) {
+    if (rememberReducedMotion()) {
+        Box(modifier) { content() }
+        return
+    }
+    val progress = remember { Animatable(0f) }
+    LaunchedEffect(Unit) {
+        progress.animateTo(1f, tween(durationMillis = 520, easing = FastOutSlowInEasing))
+    }
+    Box(
+        modifier = modifier.graphicsLayer {
+            alpha = progress.value
+            translationY = (1f - progress.value) * 14.dp.toPx()
+        }
+    ) {
+        content()
+    }
 }

@@ -10,17 +10,13 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.Download
-import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.PhoneAndroid
-import androidx.compose.material.icons.rounded.Security
-import androidx.compose.material.icons.rounded.Storage
-import androidx.compose.material.icons.rounded.Tune
-import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
@@ -32,7 +28,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import dev.directrun.AppViewModel
@@ -49,6 +44,9 @@ fun SettingsScreen(
     if (confirmClear) {
         AlertDialog(
             onDismissRequest = { confirmClear = false },
+            containerColor = Dusk.Paper2,
+            titleContentColor = Dusk.Ink,
+            textContentColor = Dusk.Ink2,
             title = { Text("Clear analysis history?") },
             text = {
                 Text(
@@ -62,42 +60,44 @@ fun SettingsScreen(
                         confirmClear = false
                         viewModel.clearHistory()
                     }
-                ) { Text("Clear") }
+                ) { Text("Clear", color = Dusk.DuskRose) }
             },
             dismissButton = {
-                TextButton(onClick = { confirmClear = false }) { Text("Cancel") }
+                TextButton(onClick = { confirmClear = false }) {
+                    Text("Cancel", color = Dusk.Muted)
+                }
             },
         )
     }
 
     LazyColumn(
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 18.dp, bottom = 28.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
+        modifier = Modifier.fillMaxSize().statusBarsPadding(),
+        contentPadding = PaddingValues(
+            start = 20.dp,
+            end = 20.dp,
+            top = 14.dp,
+            bottom = 28.dp,
+        ),
+        verticalArrangement = Arrangement.spacedBy(18.dp),
     ) {
         item {
-            Column {
-                Text("Settings", style = MaterialTheme.typography.headlineSmall)
-                Text(
-                    "Controls, storage, diagnostics and safety boundaries.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
+            ScreenHeader(
+                title = "Settings",
+                subtitle = "Controls, storage, diagnostics and safety boundaries.",
+            )
         }
 
         item {
             SectionCard(
                 title = "Application",
                 subtitle = "Honest capability reporting is a feature.",
-                icon = Icons.Rounded.Tune,
             ) {
-                KeyValueRow("Version", BuildConfig.VERSION_NAME)
-                KeyValueRow("Build code", BuildConfig.VERSION_CODE.toString())
-                KeyValueRow("Mode", "Static analyzer + package manager")
-                KeyValueRow("Execution engine", "Not integrated", tone = Tone.DANGER)
-                KeyValueRow("Minimum Android API", "26")
-                KeyValueRow("Supported ABI", "arm64-v8a", mono = true)
+                LedgerRow("Version", BuildConfig.VERSION_NAME)
+                LedgerRow("Build code", BuildConfig.VERSION_CODE.toString())
+                LedgerRow("Mode", "Static analyzer and package manager")
+                LedgerRow("Execution", "Blocked", tone = Tone.DANGER)
+                LedgerRow("Minimum Android API", "26")
+                LedgerRow("Supported ABI", "arm64-v8a", mono = true, showRule = false)
             }
         }
 
@@ -105,15 +105,31 @@ fun SettingsScreen(
             SectionCard(
                 title = "Storage",
                 subtitle = "App-private directories only.",
-                icon = Icons.Rounded.Storage,
             ) {
                 val snapshot = viewModel.storage
-                KeyValueRow("Runtime package files", snapshot?.let { formatBytes(it.packageBytes) } ?: "--")
-                KeyValueRow("Temporary cache", snapshot?.let { formatBytes(it.cacheBytes) } ?: "--")
-                KeyValueRow("Free app storage", snapshot?.let { formatBytes(it.freeBytes) } ?: "--")
-                Spacer(Modifier.height(10.dp))
-                Button(onClick = viewModel::clearCache, modifier = Modifier.fillMaxWidth()) {
-                    Icon(Icons.Rounded.DeleteSweep, contentDescription = null)
+                LedgerRow(
+                    "Runtime package files",
+                    snapshot?.let { formatBytes(it.packageBytes) } ?: "--",
+                )
+                LedgerRow(
+                    "Temporary cache",
+                    snapshot?.let { formatBytes(it.cacheBytes) } ?: "--",
+                )
+                LedgerRow(
+                    "Free app storage",
+                    snapshot?.let { formatBytes(it.freeBytes) } ?: "--",
+                )
+                Spacer(Modifier.height(14.dp))
+                Button(
+                    onClick = viewModel::clearCache,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = MaterialTheme.shapes.small,
+                ) {
+                    Icon(
+                        Icons.Rounded.DeleteSweep,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                    )
                     Spacer(Modifier.width(8.dp))
                     Text("Clear temporary cache")
                 }
@@ -122,44 +138,89 @@ fun SettingsScreen(
 
         item {
             SectionCard(
-                title = "Data and privacy",
-                subtitle = "No network permission and no telemetry.",
-                icon = Icons.Rounded.Security,
+                title = "Execution engine",
+                subtitle = "Rust host, plan only. It refuses every launch.",
             ) {
-                listOf(
-                    "The app manifest requests no internet permission.",
-                    "Selected executables are opened read-only and never copied into history.",
-                    "Analysis history stores parsed metadata only.",
-                    "Diagnostics exclude file names and package contents.",
-                    "There is no account, cloud sync, or remote logging.",
-                ).forEach { line ->
-                    BulletLine(line)
-                }
-                Spacer(Modifier.height(10.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    TextButton(
-                        onClick = viewModel::exportDiagnostics,
-                        modifier = Modifier.weight(1f),
-                    ) {
-                        Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text("Export diagnostics")
-                    }
-                    TextButton(
-                        onClick = { confirmClear = true },
-                        modifier = Modifier.weight(1f),
-                    ) {
-                        Text("Clear history")
-                    }
+                val probe = viewModel.engineProbe
+                if (probe == null) {
+                    Text(
+                        "Probe unavailable. The native engine library is not present in " +
+                            "this build, so no host facts can be reported.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Dusk.Muted,
+                    )
+                } else {
+                    LedgerRow("Host architecture", probe.architecture, mono = true)
+                    LedgerRow("Kernel", probe.kernel, mono = true)
+                    LedgerRow("Page size", "${probe.pageSize} B")
+                    LedgerRow("CPU cores", probe.cpuCores.toString())
+                    LedgerRow("seccomp mode", probe.seccompMode.toString())
+                    LedgerRow(
+                        "No new privileges",
+                        if (probe.noNewPrivs) "Set" else "Not set",
+                    )
+                    LedgerRow(
+                        "ASIMD",
+                        if (probe.hasFpAsimd) "Reported" else "Not reported",
+                    )
+                    LedgerRow(
+                        "Engine version",
+                        probe.engineVersion,
+                        mono = true,
+                        showRule = false,
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    Text(
+                        "Probe values are read from the kernel and /proc. They are not a " +
+                            "compatibility promise.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Dusk.Muted,
+                    )
                 }
             }
         }
 
         item {
             SectionCard(
-                title = "Device information",
-                icon = Icons.Rounded.PhoneAndroid,
+                title = "Data and privacy",
+                subtitle = "No network permission and no telemetry.",
             ) {
+                NoteLines(
+                    listOf(
+                        "The app manifest requests no internet permission.",
+                        "Selected executables are opened read-only and never copied into history.",
+                        "Analysis history stores parsed metadata only.",
+                        "Diagnostics exclude file names and package contents.",
+                        "There is no account, cloud sync, or remote logging.",
+                    )
+                )
+                Spacer(Modifier.height(12.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    TextButton(
+                        onClick = viewModel::exportDiagnostics,
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Icon(
+                            Icons.Rounded.Download,
+                            contentDescription = null,
+                            tint = Dusk.Accent,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Spacer(Modifier.width(5.dp))
+                        Text("Export diagnostics", color = Dusk.Accent)
+                    }
+                    TextButton(
+                        onClick = { confirmClear = true },
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Text("Clear history", color = Dusk.Muted)
+                    }
+                }
+            }
+        }
+
+        item {
+            SectionCard(title = "Device information") {
                 ClickableRow(
                     title = "Open device report",
                     subtitle = "ABIs, memory, graphics flags, storage and thermal state",
@@ -172,71 +233,71 @@ fun SettingsScreen(
         item {
             SectionCard(
                 title = "Safety boundaries",
-                subtitle = "These are enforced by design, not by good intentions.",
-                icon = Icons.Rounded.Security,
+                subtitle = "Enforced by design, not by good intentions.",
             ) {
-                listOf(
-                    "No root access is requested or used.",
-                    "No shell command is executed from the app.",
-                    "Executables are treated as untrusted input.",
-                    "PE parsing is bounds-checked and fuzz-tested in CI.",
-                    "Package extraction refuses path traversal and undeclared files.",
-                    "Run readiness never returns a fabricated success.",
-                ).forEach { line ->
-                    BulletLine(line)
-                }
+                NoteLines(
+                    listOf(
+                        "No root access is requested or used.",
+                        "No shell command is executed from the app.",
+                        "Executables are treated as untrusted input.",
+                        "PE parsing is bounds-checked and fuzz-tested in CI.",
+                        "Package extraction refuses path traversal and undeclared files.",
+                        "Run readiness never returns a fabricated success.",
+                    )
+                )
             }
         }
 
         item {
             InfoBanner(
                 title = "Execution roadmap",
-                message = "Phase 4 requires a reproducible Wine build plus a CPU translator " +
-                    "for x86 files, and it must pass on a physical, unrooted ARM64 device " +
-                    "before Run is enabled. Until then, Run stays a diagnostic checklist.",
+                message = "Phase 4 groundwork is in place: a Rust host probe and a launch " +
+                    "plan evaluator that refuses every launch. A working Run still needs a " +
+                    "reproducible Wine build, a CPU translator for x86 files, and a pass on " +
+                    "a physical, unrooted ARM64 device.",
                 tone = Tone.WARNING,
-                icon = Icons.Rounded.Warning,
             )
         }
 
         item {
-            Button(onClick = onAddExecutable, modifier = Modifier.fillMaxWidth()) {
+            Button(
+                onClick = onAddExecutable,
+                modifier = Modifier.fillMaxWidth(),
+                shape = MaterialTheme.shapes.small,
+            ) {
                 Text("Analyze another executable")
             }
         }
 
         item {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(
-                    Icons.Rounded.Info,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(16.dp),
-                )
-                Spacer(Modifier.width(8.dp))
-                Text(
-                    "DirectRun is open source. See the repository for licenses and " +
-                        "the package format design.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
+            Text(
+                "DirectRun is open source. See the repository for licenses and the " +
+                    "package format design.",
+                style = MaterialTheme.typography.bodySmall,
+                color = Dusk.Muted,
+            )
         }
     }
 }
 
 @Composable
-private fun BulletLine(text: String) {
-    Row(
-        verticalAlignment = Alignment.Top,
-        modifier = Modifier.padding(vertical = 4.dp),
-    ) {
-        Text("•", color = MaterialTheme.colorScheme.primary)
-        Spacer(Modifier.width(10.dp))
-        Text(
-            text,
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
+private fun NoteLines(lines: List<String>) {
+    lines.forEach { line ->
+        Row(
+            verticalAlignment = androidx.compose.ui.Alignment.Top,
+            modifier = Modifier.padding(vertical = 4.dp),
+        ) {
+            Text(
+                "—",
+                style = MaterialTheme.typography.bodySmall,
+                color = Dusk.Rule,
+            )
+            Spacer(Modifier.width(9.dp))
+            Text(
+                line,
+                style = MaterialTheme.typography.bodySmall,
+                color = Dusk.Ink2,
+            )
+        }
     }
 }

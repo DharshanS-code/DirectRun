@@ -1,5 +1,6 @@
 package dev.directrun.core.readiness
 
+import dev.directrun.core.engine.EnginePlan
 import dev.directrun.core.pe.PeAnalysis
 import dev.directrun.core.pe.PeMachine
 import dev.directrun.core.runtime.RuntimeManifest
@@ -35,6 +36,7 @@ object RunReadinessEvaluator {
         supportedAbis: List<String>,
         installedPackages: List<RuntimeManifest>,
         androidSdk: Int,
+        enginePlan: EnginePlan? = null,
     ): RunReadiness {
         val checks = mutableListOf<ReadinessCheck>()
         val blockers = mutableListOf<String>()
@@ -65,6 +67,22 @@ object RunReadinessEvaluator {
             state = if (apiOk) CheckState.PASS else CheckState.FAIL,
         )
         if (!apiOk) blockers += "Android API $androidSdk is below the supported minimum."
+
+        val host = enginePlan?.host
+        checks += ReadinessCheck(
+            title = "Engine host probe",
+            detail = if (host != null) {
+                "The Rust host answered: ${host.architecture}, kernel ${host.kernel}, " +
+                    "${host.pageSize} byte pages. It reports facts only."
+            } else {
+                "The Rust host did not answer. The native engine library is not " +
+                    "present in this build."
+            },
+            state = if (host != null) CheckState.PASS else CheckState.FAIL,
+        )
+        if (host == null) {
+            blockers += "The native engine host did not answer, so no launch plan exists."
+        }
 
         when (analysis.machine) {
             PeMachine.ARM64 -> checks += ReadinessCheck(
@@ -122,8 +140,21 @@ object RunReadinessEvaluator {
         if (verifiedPackages.isEmpty()) blockers += "No runtime package is installed."
 
         checks += ReadinessCheck(
+            title = "Engine plan",
+            detail = when {
+                enginePlan == null -> "No launch plan was produced for this file."
+                enginePlan.ready -> "The host reports a complete launch plan."
+                else -> enginePlan.reasons.joinToString(" ").ifBlank {
+                    "The host refuses to execute this file."
+                }
+            },
+            state = if (enginePlan?.ready == true) CheckState.PASS else CheckState.FAIL,
+        )
+
+        checks += ReadinessCheck(
             title = "Windows API layer",
-            detail = "Wine integration is Phase 4 and has not been started.",
+            detail = "No Wine layer and no CPU translator are integrated. The Rust " +
+                "host evaluates a plan and refuses every launch.",
             state = CheckState.FAIL,
         )
         blockers += "No Windows execution engine is integrated in this build."
@@ -174,6 +205,8 @@ object RunReadinessEvaluator {
             blockers = blockers.distinct(),
             nextSteps = listOf(
                 "Runtime packages can be imported and verified in the Runtime manager.",
+                "The Rust host probe and plan evaluator ship in this build, but they " +
+                    "can only report and refuse; they do not execute.",
                 "Phase 4 requires a reproducible Wine/ARM64 build and a successful test " +
                     "on a physical, unrooted device.",
                 "This screen will keep blocking launches until that engine exists.",

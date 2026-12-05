@@ -17,6 +17,10 @@ import dev.directrun.core.device.DeviceReport
 import dev.directrun.core.device.StorageSnapshot
 import dev.directrun.core.device.collectDeviceReport
 import dev.directrun.core.diagnostics.DiagnosticsBuilder
+import dev.directrun.core.engine.EnginePlan
+import dev.directrun.core.engine.EngineRequest
+import dev.directrun.core.engine.HostProbe
+import dev.directrun.core.engine.NativeEngine
 import dev.directrun.core.pe.AnalysisOutcome
 import dev.directrun.core.pe.PeAnalysis
 import dev.directrun.core.pe.PeAnalyzer
@@ -76,6 +80,10 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         private set
     var readiness by mutableStateOf<RunReadiness?>(null)
         private set
+    var engineProbe by mutableStateOf<HostProbe?>(null)
+        private set
+    var enginePlan by mutableStateOf<EnginePlan?>(null)
+        private set
     var deviceReport by mutableStateOf<DeviceReport?>(null)
         private set
     var installedPackages by mutableStateOf<List<InstalledRuntimePackage>>(emptyList())
@@ -102,6 +110,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             deviceReport = withContext(Dispatchers.IO) {
                 runCatching { collectDeviceReport(getApplication()) }.getOrNull()
             }
+            engineProbe = withContext(Dispatchers.IO) { NativeEngine.probe() }
             reloadRuntime()
         }
     }
@@ -166,6 +175,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             )
             currentAnalysis = view
             readiness = null
+            enginePlan = null
             analyses = (listOf(view) + analyses.filterNot {
                 it.name == view.name && it.sizeBytes == view.sizeBytes
             }).take(MAX_HISTORY)
@@ -183,6 +193,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     fun openAnalysis(view: AnalysisView) {
         currentAnalysis = view
         readiness = null
+        enginePlan = null
         overlay = Overlay.Analysis
     }
 
@@ -220,11 +231,27 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             ?.split(", ")
             ?.filter { it.isNotBlank() }
             ?: Build.SUPPORTED_ABIS.toList()
+        val enginePackage = installedPackages.firstOrNull {
+            it.manifest.engine != "custom"
+        }
+        val plan = NativeEngine.plan(
+            EngineRequest(
+                fileArchitecture = analysis.architecture,
+                fileFormat = analysis.format,
+                requiredAbi = "arm64-v8a",
+                deviceAbi = abis.firstOrNull() ?: "unknown",
+                androidSdk = Build.VERSION.SDK_INT,
+                installedEngine = enginePackage?.manifest?.engine,
+                signedPackage = false,
+            )
+        )
+        enginePlan = plan
         readiness = RunReadinessEvaluator.evaluate(
             analysis = analysis,
             supportedAbis = abis,
             installedPackages = installedPackages.map { it.manifest },
             androidSdk = Build.VERSION.SDK_INT,
+            enginePlan = plan,
         )
         currentAnalysis = view
         overlay = Overlay.Preflight
@@ -365,6 +392,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         if (currentAnalysis?.id == view.id) {
             currentAnalysis = null
             readiness = null
+            enginePlan = null
         }
         viewModelScope.launch(Dispatchers.IO) { analysisStore.save(analyses) }
         notify("Removed the saved analysis for ${view.name}.", false)
@@ -374,6 +402,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         analyses = emptyList()
         currentAnalysis = null
         readiness = null
+        enginePlan = null
         viewModelScope.launch(Dispatchers.IO) { analysisStore.save(emptyList()) }
         notify("Analysis history cleared. Runtime packages were not touched.", false)
     }

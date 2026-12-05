@@ -27,6 +27,22 @@ jobs:
       - name: Run tests
         run: ctest --test-dir native-build --output-on-failure
 
+  rust-engine:
+    name: Rust engine tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust/engine
+
+      - name: Run engine tests
+        working-directory: rust/engine
+        run: cargo test --verbose
+
   android:
     name: Android debug build
     runs-on: ubuntu-latest
@@ -52,6 +68,23 @@ jobs:
             "build-tools;35.0.0" \
             "ndk;27.0.12077973" \
             "cmake;3.22.1"
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust/engine
+
+      - name: Install cargo-ndk
+        run: cargo install cargo-ndk --version 3.5.4 --locked
+
+      - name: Build Rust engine for Android
+        working-directory: rust/engine
+        run: |
+          export ANDROID_NDK_HOME="$ANDROID_SDK_ROOT/ndk/27.0.12077973"
+          cargo ndk -t arm64-v8a -o ../../android/app/src/main/jniLibs build --release
 
       - uses: gradle/actions/setup-gradle@v4
         with:

@@ -1,8 +1,8 @@
 package dev.directrun.ui
 
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -10,33 +10,26 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Block
-import androidx.compose.material.icons.rounded.CheckCircle
-import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.FolderOpen
-import androidx.compose.material.icons.rounded.Insights
-import androidx.compose.material.icons.rounded.Layers
-import androidx.compose.material.icons.rounded.Memory
-import androidx.compose.material.icons.rounded.PhoneAndroid
 import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.Security
-import androidx.compose.material.icons.rounded.Storage
-import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material3.Button
-import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import dev.directrun.AppViewModel
 import dev.directrun.BuildConfig
@@ -48,110 +41,115 @@ fun HomeScreen(
     viewModel: AppViewModel,
     onPickExecutable: () -> Unit,
 ) {
+    val recent = viewModel.analyses.take(3)
+
     LazyColumn(
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = androidx.compose.foundation.layout.PaddingValues(
+        modifier = Modifier.fillMaxSize().statusBarsPadding(),
+        contentPadding = PaddingValues(
             start = 20.dp,
             end = 20.dp,
-            top = 18.dp,
+            top = 14.dp,
             bottom = 28.dp,
         ),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
+        verticalArrangement = Arrangement.spacedBy(22.dp),
     ) {
         item {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Surface(
-                    shape = RoundedCornerShape(14.dp),
-                    color = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(42.dp),
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Text(
-                            "D",
-                            style = MaterialTheme.typography.titleLarge,
-                            color = MaterialTheme.colorScheme.onPrimary,
-                            fontWeight = FontWeight.Bold,
-                        )
-                    }
-                }
-                Spacer(Modifier.width(12.dp))
                 Column(Modifier.weight(1f)) {
-                    Text("DirectRun", style = MaterialTheme.typography.titleLarge)
+                    Text(
+                        "DirectRun",
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Medium,
+                    )
                     Text(
                         "Windows executable inspector",
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = Dusk.Muted,
                     )
                 }
-                StatusPill("v${BuildConfig.VERSION_NAME}", Tone.ACCENT)
+                Text(
+                    "v${BuildConfig.VERSION_NAME}",
+                    style = MaterialTheme.typography.labelMedium.copy(
+                        fontFeatureSettings = TabularFigures,
+                    ),
+                    color = Dusk.Muted,
+                )
             }
         }
 
         item {
-            GradientHero {
-                StatusPill("Analyzer + package manager", Tone.POSITIVE)
-                Spacer(Modifier.height(14.dp))
-                Text(
-                    "Inspect first.\nNever pretend.",
-                    style = MaterialTheme.typography.headlineMedium,
-                )
-                Spacer(Modifier.height(8.dp))
-                Text(
-                    "DirectRun reads PE headers, sections and imports without running " +
-                        "the file. Runtime packages can be imported, hash-verified and " +
-                        "managed in app-private storage.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Spacer(Modifier.height(18.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Button(onClick = onPickExecutable, modifier = Modifier.weight(1f)) {
-                        Icon(
-                            Icons.Rounded.FolderOpen,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp),
-                        )
-                        Spacer(Modifier.width(8.dp))
-                        Text("Analyze EXE")
-                    }
-                    FilledTonalButton(
-                        onClick = viewModel::quickRun,
-                        modifier = Modifier.weight(1f),
-                    ) {
-                        Icon(
-                            Icons.Rounded.PlayArrow,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp),
-                        )
-                        Spacer(Modifier.width(6.dp))
-                        Text("Run EXE")
+            Reveal {
+                Column {
+                    Text(
+                        "Inspect first.\nNever pretend.",
+                        style = MaterialTheme.typography.displaySmall,
+                        color = Dusk.Ink,
+                    )
+                    Spacer(Modifier.height(12.dp))
+                    Text(
+                        "Read a Windows executable without running it. " +
+                            "Store a verified runtime package without promising a launch.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = Dusk.Ink2,
+                    )
+                    Spacer(Modifier.height(20.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Button(
+                            onClick = onPickExecutable,
+                            modifier = Modifier.weight(1f),
+                            shape = MaterialTheme.shapes.small,
+                        ) {
+                            Icon(
+                                Icons.Rounded.FolderOpen,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text("Analyze EXE")
+                        }
+                        OutlinedButton(
+                            onClick = viewModel::quickRun,
+                            modifier = Modifier.weight(1f),
+                            shape = MaterialTheme.shapes.small,
+                        ) {
+                            Icon(
+                                Icons.Rounded.PlayArrow,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text("Run EXE")
+                        }
                     }
                 }
             }
         }
 
         item {
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                StatTile(
-                    label = "Saved analyses",
-                    value = viewModel.analyses.size.toString(),
-                    icon = Icons.Rounded.Insights,
-                    tone = Tone.INFO,
-                    modifier = Modifier.weight(1f),
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .glassSurface()
+                    .padding(horizontal = 18.dp, vertical = 16.dp),
+            ) {
+                Text(
+                    "On this device",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = Dusk.Muted,
                 )
-                StatTile(
+                Spacer(Modifier.height(4.dp))
+                TallyRow(
+                    label = "Saved inspections",
+                    value = viewModel.analyses.size.toString(),
+                )
+                TallyRow(
                     label = "Runtime packages",
                     value = viewModel.installedPackages.size.toString(),
-                    icon = Icons.Rounded.Layers,
-                    tone = Tone.ACCENT,
-                    modifier = Modifier.weight(1f),
                 )
-                StatTile(
-                    label = "Free storage",
+                TallyRow(
+                    label = "Free app storage",
                     value = viewModel.storage?.let { formatBytes(it.freeBytes) } ?: "--",
-                    icon = Icons.Rounded.Storage,
                     tone = Tone.POSITIVE,
-                    modifier = Modifier.weight(1f),
                 )
             }
         }
@@ -160,32 +158,30 @@ fun HomeScreen(
             SectionCard(
                 title = "What works today",
                 subtitle = "Stated plainly, with no invented compatibility.",
-                icon = Icons.Rounded.Security,
             ) {
-                CapabilityLine(
-                    icon = Icons.Rounded.CheckCircle,
+                CapabilityRow(
                     title = "PE inspection",
-                    detail = "Headers, sections, imported DLLs and functions, read-only.",
+                    value = "Read-only",
+                    detail = "Headers, sections, imported DLLs and symbols. The file is never executed.",
                     tone = Tone.POSITIVE,
                 )
-                Spacer(Modifier.height(10.dp))
-                CapabilityLine(
-                    icon = Icons.Rounded.CheckCircle,
-                    title = "Runtime package management",
-                    detail = "Manifest validation, SHA-256 verification, atomic install.",
+                CapabilityRow(
+                    title = "Runtime packages",
+                    value = "Verified",
+                    detail = "Manifest validation, SHA-256 checks and an atomic install in private storage.",
                     tone = Tone.POSITIVE,
                 )
-                Spacer(Modifier.height(10.dp))
-                CapabilityLine(
-                    icon = Icons.Rounded.Block,
+                CapabilityRow(
                     title = "Windows execution",
-                    detail = "Blocked. No Wine engine, no CPU translator, no display bridge.",
+                    value = "Blocked",
+                    detail = "No Wine engine, no CPU translator and no display bridge in this build.",
                     tone = Tone.DANGER,
+                    showRule = false,
                 )
             }
         }
 
-        if (viewModel.analyses.isNotEmpty()) {
+        if (recent.isNotEmpty()) {
             item {
                 SectionHeader(
                     title = "Recent inspections",
@@ -193,9 +189,11 @@ fun HomeScreen(
                     onAction = { viewModel.selectTab(Tab.LIBRARY) },
                 )
             }
-            items(viewModel.analyses.take(3).size) { index ->
-                val view = viewModel.analyses[index]
-                AnalysisCard(view = view, onClick = { viewModel.openAnalysis(view) })
+            items(recent, key = { it.id }) { view ->
+                AnalysisRow(
+                    view = view,
+                    onClick = { viewModel.openAnalysis(view) },
+                )
             }
         }
 
@@ -203,44 +201,39 @@ fun HomeScreen(
             SectionCard(
                 title = "Device snapshot",
                 subtitle = "Collected from documented Android APIs.",
-                icon = Icons.Rounded.PhoneAndroid,
                 trailing = {
                     TextButton(onClick = viewModel::openDeviceReport) {
-                        Text("Details")
+                        Text("Details", color = Dusk.Accent)
                     }
                 },
             ) {
                 val report = viewModel.deviceReport
                 if (report == null) {
                     Text(
-                        "Collecting device information...",
+                        "Collecting device information.",
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = Dusk.Muted,
                     )
                 } else {
-                    KeyValueRow("Device", report.valueOf("Device") ?: "Unknown")
-                    KeyValueRow("Android", report.valueOf("Android") ?: "Unknown")
-                    KeyValueRow("ABIs", report.valueOf("Supported ABIs") ?: "Unknown")
-                    KeyValueRow("RAM", report.valueOf("RAM") ?: "Unknown")
-                    KeyValueRow("Vulkan", report.valueOf("Vulkan hardware") ?: "Unknown")
-                    Spacer(Modifier.height(8.dp))
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Icon(
-                            Icons.Rounded.Memory,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(16.dp),
-                        )
-                        Spacer(Modifier.width(8.dp))
-                        Text(
-                            "Graphics feature flags are not a promise of driver compatibility.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
+                    LedgerRow("Device", report.valueOf("Device") ?: "Unknown")
+                    LedgerRow("Android", report.valueOf("Android") ?: "Unknown")
+                    LedgerRow(
+                        "ABIs",
+                        report.valueOf("Supported ABIs") ?: "Unknown",
+                        mono = true,
+                    )
+                    LedgerRow("RAM", report.valueOf("RAM") ?: "Unknown")
+                    LedgerRow(
+                        "Vulkan hardware",
+                        report.valueOf("Vulkan hardware") ?: "Unknown",
+                        showRule = false,
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    Text(
+                        "Graphics feature flags are not a promise of driver compatibility.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Dusk.Muted,
+                    )
                 }
             }
         }
@@ -252,10 +245,9 @@ fun HomeScreen(
                     "blocked until a real Windows API layer and, for x86 files, a CPU " +
                     "translator exist and pass physical-device testing.",
                 tone = Tone.WARNING,
-                icon = Icons.Rounded.Warning,
                 action = {
                     TextButton(onClick = { viewModel.selectTab(Tab.RUNTIME) }) {
-                        Text("Open runtime manager")
+                        Text("Open runtime manager", color = Dusk.Apricot)
                     }
                 },
             )
@@ -266,56 +258,41 @@ fun HomeScreen(
                 "DirectRun never uploads files, never requests root, and never reports " +
                     "an execution result that did not happen.",
                 style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(horizontal = 4.dp),
+                color = Dusk.Muted,
+                textAlign = TextAlign.Start,
+                modifier = Modifier.padding(top = 4.dp),
             )
         }
     }
 }
 
 @Composable
-fun SectionHeader(
+private fun CapabilityRow(
     title: String,
-    actionLabel: String? = null,
-    onAction: (() -> Unit)? = null,
-) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(
-            title,
-            style = MaterialTheme.typography.titleMedium,
-            modifier = Modifier.weight(1f),
-        )
-        if (actionLabel != null && onAction != null) {
-            TextButton(onClick = onAction) { Text(actionLabel) }
-        }
-    }
-}
-
-@Composable
-private fun CapabilityLine(
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
-    title: String,
+    value: String,
     detail: String,
     tone: Tone,
+    showRule: Boolean = true,
 ) {
-    Row(verticalAlignment = Alignment.Top) {
-        Icon(
-            icon,
-            contentDescription = null,
-            tint = tone.contentColor(),
-            modifier = Modifier.size(20.dp),
-        )
-        Spacer(Modifier.width(12.dp))
-        Column {
-            Text(title, style = MaterialTheme.typography.titleSmall)
-            Text(
-                detail,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+    Column(Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(vertical = 9.dp),
+            verticalAlignment = Alignment.Top,
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text(title, style = MaterialTheme.typography.titleSmall)
+                Spacer(Modifier.height(3.dp))
+                Text(
+                    detail,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = Dusk.Muted,
+                )
+            }
+            Spacer(Modifier.width(12.dp))
+            StatusWord(value, tone)
+        }
+        if (showRule) {
+            HorizontalDivider(thickness = Dp.Hairline, color = Dusk.GlassRule)
         }
     }
 }

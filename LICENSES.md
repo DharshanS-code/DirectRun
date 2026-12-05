@@ -12,6 +12,13 @@ Third-party components currently used at build/runtime:
   Copyright JetBrains s.r.o.
 - Gson 2.11.0 (JSON parsing and local persistence) — Apache License 2.0,
   Copyright Google LLC.
+- Wix Madefor Display and Wix Madefor Text (bundled in
+  `android/app/src/main/res/font/`) — SIL Open Font License 1.1, Copyright
+  Wix.com Ltd. Full text: `licenses/wix-madefor-OFL.txt`. The Display file is a
+  static instance of the variable font at weight 500.
+- Rust crates in `rust/engine`: `jni` (MIT/Apache-2.0), `serde` and
+  `serde_json` (MIT/Apache-2.0), `libc` (MIT/Apache-2.0). Exact versions are
+  resolved by Cargo at build time from `rust/engine/Cargo.toml`.
 - Android NDK and platform headers — used under the Android SDK license terms.
 
 No Wine, Box64, FEX, Hangover, XaW64-Wine, DXVK, or VKD3D code is included in

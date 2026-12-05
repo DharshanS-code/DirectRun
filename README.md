@@ -38,6 +38,11 @@ remain later milestones (see `DirectRun_TODO_and_Implementation_Plan_v0.1.txt`).
   console bridge) and keeps the Start button disabled. The screen explicitly
   states that no process was created. See `docs/runtime-package-format.md` and
   `docs/decisions.md`.
+- **Phase 4 groundwork — Rust engine host** (`rust/engine`, built to
+  `libdirectrun_engine.so`): reads kernel facts through JNI and evaluates a
+  launch plan that always refuses. Settings shows the live host probe; the
+  readiness screen shows the plan, its reasons and its missing steps. It
+  contains no loader and cannot start a process. See `docs/engine-layer.md`.
 - Device capability report from documented Android APIs: ABI, CPU, RAM, OpenGL
   ES version, Vulkan feature flags, storage, thermal status.
 - Diagnostics JSON export that excludes file names and package bytes.
@@ -49,7 +54,12 @@ remain later milestones (see `DirectRun_TODO_and_Implementation_Plan_v0.1.txt`).
 Four tabs (Home, Library, Runtime, Settings) plus full-screen overlays for
 inspection, analysis detail, run readiness, and the device report. The analysis
 detail screen has Overview, Sections, Imports, and Notes tabs. Components are in
-`ui/Components.kt`; colors and typography are in `ui/Theme.kt`.
+`ui/Components.kt`; colours, type and shape tokens are in `ui/Theme.kt`.
+
+The UI uses the **Dusk** theme: dark slate paper, smoked-glass panels with a lit
+top edge, bundled Wix Madefor type, tabular figures, ruled ledger rows and
+sentence-case status words. The design record, including the Hallmark floor and
+its native-Android waivers, is in `docs/design-dusk.md`.
 
 The Run EXE button is intentionally visible. Leaving it out would hide the
 product's central limitation; showing a disabled fake launcher would be worse.
@@ -61,6 +71,7 @@ It opens the readiness checklist instead.
 android/               Gradle project (Gradle 8.9, AGP 8.7.3, Kotlin 2.0.21)
   app/src/main/java/dev/directrun/
     core/pe/           JNI wrapper and result models
+    core/engine/       Rust host JNI wrapper, probe and plan models
     core/analysis/     Persisted inspection reports
     core/device/       Documented-API device report
     core/readiness/    Conservative run preflight
@@ -73,8 +84,9 @@ native/
   pe_parser/           Portable C++17 PE parser + host tests
   jni/                 Android JNI boundary (JSON response)
   CMakeLists.txt       Android shared library and host test targets
-.github/workflows/     CI: native tests, JVM tests, debug APK build
-docs/                  Engineering notes and package format
+rust/engine/           Host probe and launch-plan evaluator (cdylib + JNI)
+.github/workflows/     CI: native tests, Rust engine tests, JVM tests, APK build
+docs/                  Engineering notes, design record, package format
 ```
 
 The PE parser core has no Android dependencies, so it is tested on a normal
@@ -88,10 +100,12 @@ request runs:
 
 1. `native-tests` — configures `native/` with CMake, builds the parser tests with
    AddressSanitizer + UBSan, and runs CTest.
-2. `android` — installs Android SDK 35, build-tools 35.0.0, NDK
-   27.0.12077973, CMake 3.22.1, Gradle 8.9, runs
-   `:app:testDebugUnitTest`, builds `:app:assembleDebug`, and uploads
-   `app-debug.apk` as an artifact. Unit-test reports are uploaded on failure.
+2. `rust-engine` — `cargo test` for the host probe and plan evaluator on Linux.
+3. `android` — installs Android SDK 35, build-tools 35.0.0, NDK
+   27.0.12077973, CMake 3.22.1, Gradle 8.9, cross-builds the Rust engine with
+   `cargo-ndk` for `arm64-v8a`, runs `:app:testDebugUnitTest`, builds
+   `:app:assembleDebug`, and uploads `app-debug.apk` as an artifact. Unit-test
+   reports are uploaded on failure.
 
 Local host parser test (no Android SDK or Gradle required):
 

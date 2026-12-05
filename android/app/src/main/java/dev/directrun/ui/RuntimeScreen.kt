@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -17,14 +18,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.DeleteSweep
-import androidx.compose.material.icons.rounded.Info
-import androidx.compose.material.icons.rounded.Layers
-import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.RestartAlt
-import androidx.compose.material.icons.rounded.Storage
-import androidx.compose.material.icons.rounded.UploadFile
 import androidx.compose.material.icons.rounded.VerifiedUser
-import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
@@ -38,7 +33,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import dev.directrun.AppViewModel
 import dev.directrun.core.device.formatBytes
@@ -56,6 +50,9 @@ fun RuntimeScreen(
     pendingRemove?.let { packageToRemove ->
         AlertDialog(
             onDismissRequest = { pendingRemove = null },
+            containerColor = Dusk.Paper2,
+            titleContentColor = Dusk.Ink,
+            textContentColor = Dusk.Ink2,
             title = { Text("Remove package files?") },
             text = {
                 Text(
@@ -71,56 +68,63 @@ fun RuntimeScreen(
                         pendingRemove = null
                         viewModel.removePackage(packageToRemove)
                     }
-                ) { Text("Remove") }
+                ) { Text("Remove", color = Dusk.DuskRose) }
             },
             dismissButton = {
-                TextButton(onClick = { pendingRemove = null }) { Text("Cancel") }
+                TextButton(onClick = { pendingRemove = null }) {
+                    Text("Cancel", color = Dusk.Muted)
+                }
             },
         )
     }
 
     LazyColumn(
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 18.dp, bottom = 28.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
+        modifier = Modifier.fillMaxSize().statusBarsPadding(),
+        contentPadding = PaddingValues(
+            start = 20.dp,
+            end = 20.dp,
+            top = 14.dp,
+            bottom = 28.dp,
+        ),
+        verticalArrangement = Arrangement.spacedBy(18.dp),
     ) {
         item {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text("Runtime manager", style = MaterialTheme.typography.headlineSmall)
-                    Text(
-                        "Verified files in app-private storage. Never executed.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                StatusPill("${viewModel.installedPackages.size} package(s)", Tone.ACCENT)
-            }
+            ScreenHeader(
+                title = "Runtime manager",
+                subtitle = "${viewModel.installedPackages.size} package(s) in " +
+                    "app-private storage. Nothing is executed.",
+            )
         }
 
         item {
-            GradientHero {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    StatusPill("SHA-256 verified", Tone.POSITIVE, icon = Icons.Rounded.VerifiedUser)
-                    Spacer(Modifier.width(8.dp))
-                    StatusPill("Signatures unverified", Tone.WARNING)
-                }
-                Spacer(Modifier.height(12.dp))
+            Column {
                 Text(
                     "Import a package.\nIt still will not run.",
-                    style = MaterialTheme.typography.headlineSmall,
+                    style = MaterialTheme.typography.displaySmall,
                 )
-                Spacer(Modifier.height(6.dp))
+                Spacer(Modifier.height(12.dp))
                 Text(
-                    "Package installation checks the manifest, file list, paths and " +
-                        "hashes. It does not provide the Windows API layer that execution " +
-                        "requires.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    "Installation checks the manifest, file list, paths and hashes. " +
+                        "It does not provide the Windows API layer that execution requires.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = Dusk.Ink2,
                 )
                 Spacer(Modifier.height(14.dp))
-                Button(onClick = onPickPackage, modifier = Modifier.fillMaxWidth()) {
-                    Icon(Icons.Rounded.Add, contentDescription = null)
+                Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                    StatusWord("SHA-256 verified", Tone.POSITIVE)
+                    StatusWord("Signatures unverified", Tone.WARNING)
+                }
+                Spacer(Modifier.height(18.dp))
+                Button(
+                    onClick = onPickPackage,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = MaterialTheme.shapes.small,
+                ) {
+                    Icon(
+                        Icons.Rounded.Add,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                    )
                     Spacer(Modifier.width(8.dp))
                     Text("Import .drp package")
                 }
@@ -131,41 +135,49 @@ fun RuntimeScreen(
             SectionCard(
                 title = "Storage",
                 subtitle = "Only app-private directories are counted.",
-                icon = Icons.Rounded.Storage,
                 trailing = {
                     TextButton(onClick = viewModel::clearCache) {
                         Icon(
                             Icons.Rounded.DeleteSweep,
                             contentDescription = null,
+                            tint = Dusk.Muted,
                             modifier = Modifier.size(16.dp),
                         )
-                        Spacer(Modifier.width(4.dp))
-                        Text("Clear cache")
+                        Spacer(Modifier.width(6.dp))
+                        Text("Clear cache", color = Dusk.Accent)
                     }
                 },
             ) {
                 val snapshot = viewModel.storage
-                KeyValueRow("Runtime packages", snapshot?.let { formatBytes(it.packageBytes) } ?: "--")
-                KeyValueRow("Temporary cache", snapshot?.let { formatBytes(it.cacheBytes) } ?: "--")
-                KeyValueRow("Free app storage", snapshot?.let { formatBytes(it.freeBytes) } ?: "--")
+                LedgerRow(
+                    "Runtime packages",
+                    snapshot?.let { formatBytes(it.packageBytes) } ?: "--",
+                )
+                LedgerRow(
+                    "Temporary cache",
+                    snapshot?.let { formatBytes(it.cacheBytes) } ?: "--",
+                )
+                LedgerRow(
+                    "Free app storage",
+                    snapshot?.let { formatBytes(it.freeBytes) } ?: "--",
+                    showRule = false,
+                )
             }
         }
 
         item {
             InfoBanner(
                 title = "No execution engine",
-                message = "DirectRun 0.2 can store verified runtime files, but nothing in " +
-                    "this build maps Windows system calls, translates x86 code, or creates " +
-                    "a Windows window. Activating a package changes a pointer only.",
+                message = "DirectRun 0.2 can store verified runtime files, but this build " +
+                    "does not map Windows system calls, translate x86 code, or create a " +
+                    "Windows window. Activating a package changes a pointer only.",
                 tone = Tone.DANGER,
-                icon = Icons.Rounded.Lock,
             )
         }
 
         if (viewModel.installedPackages.isEmpty()) {
             item {
                 EmptyPanel(
-                    icon = Icons.Rounded.Layers,
                     title = "No runtime packages",
                     message = "Import a schema-v1 .drp package to inspect and verify its " +
                         "declared contents.",
@@ -174,7 +186,10 @@ fun RuntimeScreen(
                 )
             }
         } else {
-            items(viewModel.installedPackages, key = { "${it.manifest.id}@${it.manifest.version}" }) { pkg ->
+            items(
+                viewModel.installedPackages,
+                key = { "${it.manifest.id}@${it.manifest.version}" },
+            ) { pkg ->
                 PackageCard(
                     pkg = pkg,
                     onVerify = { viewModel.verifyPackage(pkg) },
@@ -188,7 +203,6 @@ fun RuntimeScreen(
             SectionCard(
                 title = "Package format",
                 subtitle = "directrun.runtime-package/v1",
-                icon = Icons.Rounded.Info,
             ) {
                 listOf(
                     "A .drp file is a ZIP with manifest.json plus declared component files.",
@@ -196,14 +210,23 @@ fun RuntimeScreen(
                     "Undeclared files, unsafe paths and size mismatches are rejected.",
                     "Installation is staged and renamed into place, with previous-version tracking.",
                     "A signature block may be present, but DirectRun does not verify it yet.",
-                ).forEach { line ->
-                    Row(verticalAlignment = Alignment.Top, modifier = Modifier.padding(vertical = 4.dp)) {
-                        Text("•", color = MaterialTheme.colorScheme.primary)
+                ).forEachIndexed { index, line ->
+                    Row(
+                        verticalAlignment = Alignment.Top,
+                        modifier = Modifier.padding(vertical = 5.dp),
+                    ) {
+                        Text(
+                            "${index + 1}.",
+                            style = MaterialTheme.typography.labelLarge.copy(
+                                fontFeatureSettings = TabularFigures,
+                            ),
+                            color = Dusk.Accent,
+                        )
                         Spacer(Modifier.width(10.dp))
                         Text(
                             line,
                             style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            color = Dusk.Ink2,
                         )
                     }
                 }
@@ -215,7 +238,7 @@ fun RuntimeScreen(
                 "Failure to verify is reported as an error. There is no fallback install " +
                     "path and no silent acceptance of corrupted files.",
                 style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                color = Dusk.Muted,
             )
         }
     }
@@ -232,66 +255,82 @@ private fun PackageCard(
     SectionCard(
         title = manifest.name,
         subtitle = "${manifest.id} ${manifest.version}",
-        icon = Icons.Rounded.Layers,
         trailing = {
             when {
-                pkg.active -> StatusPill("ACTIVE", Tone.POSITIVE)
-                pkg.previous -> StatusPill("PREVIOUS", Tone.NEUTRAL)
+                pkg.active -> StatusWord("Active", Tone.POSITIVE)
+                pkg.previous -> StatusWord("Previous", Tone.NEUTRAL)
                 else -> Unit
             }
         },
     ) {
-        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            StatusPill(manifest.architecture, Tone.INFO)
-            StatusPill(manifest.engine, Tone.ACCENT)
-            if (manifest.signature == null) {
-                StatusPill("Unsigned", Tone.WARNING)
-            } else {
-                StatusPill("Signature unverified", Tone.WARNING)
-            }
+        Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+            Text(
+                manifest.architecture,
+                style = MaterialTheme.typography.labelMedium,
+                color = Dusk.Ink2,
+            )
+            Text(
+                "engine: ${manifest.engine}",
+                style = MaterialTheme.typography.labelMedium,
+                color = Dusk.Ink2,
+            )
         }
-        Spacer(Modifier.height(10.dp))
-        KeyValueRow("ABI", manifest.abi, mono = true)
-        KeyValueRow("Minimum Android API", manifest.minAndroidSdk.toString())
-        KeyValueRow("Components", manifest.components.size.toString())
-        KeyValueRow("Declared size", formatBytes(manifest.totalBytes))
-        KeyValueRow("Installed", formatTimestamp(pkg.installedAt))
+        Spacer(Modifier.height(8.dp))
+        if (manifest.signature == null) {
+            StatusWord("Unsigned", Tone.WARNING)
+        } else {
+            StatusWord("Signature unverified", Tone.WARNING)
+        }
+        Spacer(Modifier.height(12.dp))
+        LedgerRow("ABI", manifest.abi, mono = true)
+        LedgerRow("Minimum Android API", manifest.minAndroidSdk.toString())
+        LedgerRow("Components", manifest.components.size.toString())
+        LedgerRow("Declared size", formatBytes(manifest.totalBytes))
+        LedgerRow("Installed", formatTimestamp(pkg.installedAt))
         if (pkg.sourceName.isNotBlank()) {
-            KeyValueRow("Source name", pkg.sourceName)
+            LedgerRow("Source name", pkg.sourceName)
         }
         if (manifest.publisher != null) {
-            KeyValueRow("Publisher (self-declared)", manifest.publisher)
+            LedgerRow("Publisher", manifest.publisher)
         }
         if (manifest.notes != null) {
-            Spacer(Modifier.height(6.dp))
+            Spacer(Modifier.height(8.dp))
             Text(
                 manifest.notes,
                 style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                fontFamily = FontFamily.Default,
+                color = Dusk.Muted,
             )
         }
         Spacer(Modifier.height(10.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             TextButton(onClick = onVerify) {
-                Icon(Icons.Rounded.VerifiedUser, contentDescription = null, modifier = Modifier.size(16.dp))
-                Spacer(Modifier.width(4.dp))
-                Text("Verify")
+                Icon(
+                    Icons.Rounded.VerifiedUser,
+                    contentDescription = null,
+                    tint = Dusk.Accent,
+                    modifier = Modifier.size(16.dp),
+                )
+                Spacer(Modifier.width(5.dp))
+                Text("Verify", color = Dusk.Accent)
             }
             TextButton(onClick = onActivate, enabled = pkg.previous) {
-                Icon(Icons.Rounded.RestartAlt, contentDescription = null, modifier = Modifier.size(16.dp))
-                Spacer(Modifier.width(4.dp))
+                Icon(
+                    Icons.Rounded.RestartAlt,
+                    contentDescription = null,
+                    modifier = Modifier.size(16.dp),
+                )
+                Spacer(Modifier.width(5.dp))
                 Text("Activate")
             }
             TextButton(onClick = onRemove) {
                 Icon(
                     Icons.Rounded.Delete,
                     contentDescription = null,
-                    tint = MaterialTheme.colorScheme.error,
+                    tint = Dusk.DuskRose,
                     modifier = Modifier.size(16.dp),
                 )
-                Spacer(Modifier.width(4.dp))
-                Text("Remove", color = MaterialTheme.colorScheme.error)
+                Spacer(Modifier.width(5.dp))
+                Text("Remove", color = Dusk.DuskRose)
             }
         }
     }

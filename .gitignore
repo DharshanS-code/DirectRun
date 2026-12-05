@@ -6,3 +6,5 @@ local.properties
 .kotlin/
 native-build/
 .DS_Store
+
+graphify-out/
