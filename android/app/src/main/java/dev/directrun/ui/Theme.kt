@@ -10,7 +10,6 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.font.FontFeatureSettings
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.directrun.R
@@ -61,7 +60,7 @@ private val DuskText = FontFamily(
 )
 
 /** Figures that sit in columns align on the decimal, never on the glyph. */
-val TabularFigures = FontFeatureSettings("tnum")
+val TabularFigures = "tnum"
 
 val DuskTypography = Typography(
     displayLarge = TextStyle(
