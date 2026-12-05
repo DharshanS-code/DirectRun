@@ -1,0 +1,567 @@
+DIRECTRUN — PROJECT TODO & IMPLEMENTATION PLAN Version: 0.1 Date:
+2026-11-29 Status: Research specification / pre-implementation plan
+
+============================================================ 1. PROJECT
+VISION ============================================================
+
+DirectRun is an Android application intended to run compatible Windows
+applications locally on Android devices, without root access, cloud
+execution, or a complete Windows virtual machine.
+
+The goal is not to build another heavy desktop environment. DirectRun
+should minimize unnecessary runtime components and resource use while
+balancing:
+
+-   Windows application compatibility
+-   Startup time and execution speed
+-   RAM consumption
+-   Battery consumption
+-   Device temperature and sustained performance
+-   Stability across low-end, mid-range, and flagship devices
+
+Core principle: “Execute only what the Windows application needs, for
+only as long as it needs it.”
+
+Important technical clarification: Wine is a Windows compatibility
+layer, not a complete Windows operating system. DirectRun aims to reduce
+unnecessary surrounding environment and runtime overhead; it does not
+eliminate the need to implement Windows APIs, process behavior, DLL
+loading, and other compatibility services.
+
+============================================================ 2. FIXED
+PRODUCT DECISIONS
+============================================================
+
+Project name: DirectRun
+
+Target platform: - Android - ARM64 devices - All device classes:
+low-end, mid-range, and flagship - Normal Android application; no root
+requirement - Local execution only; no cloud or remote Windows execution
+
+Windows application targets: - 32-bit x86 Windows applications - 64-bit
+x86-64 Windows applications - ARM64 Windows applications where
+technically supported
+
+Compatibility philosophy: - Balance performance and compatibility - Do
+not promise that every Windows application will work - Report
+unsupported APIs, architectures, drivers, and dependencies clearly
+
+Application display: - Individual application windows rendered inside
+DirectRun’s own Android activity - Support close, minimize, maximize,
+resize, touch, keyboard, and mouse as capabilities are implemented - Do
+not initially attempt to register every Windows application as a
+separate Android app or expose it independently in Android Recents
+
+Runtime distribution: - Download runtime components on demand - Keep the
+initial APK as small as practical - Use versioned packages and signed
+manifests - Store runtime packages in DirectRun’s private app storage -
+Verify package authenticity and integrity before loading or extracting -
+Provide package updates, rollback, and cleanup mechanisms
+
+============================================================ 3.
+IMPORTANT ARCHITECTURE PRINCIPLES
+============================================================
+
+A. Android-native host - Build a normal Android application. - Prefer
+Android-supported APIs and the Android NDK. - Use Kotlin for
+application/UI logic. - Use C/C++ for native parsing and runtime
+integration. - Use JNI for the initial Kotlin/native boundary. - Avoid
+shipping a full Linux distribution or desktop environment unless a
+specific dependency proves unavoidable. - Do not rely on private Android
+system libraries.
+
+B. Reuse established compatibility projects Do not attempt to write a
+complete Windows compatibility layer from scratch. Research and
+integrate existing projects where licensing, architecture, technical
+feasibility, and maintenance allow.
+
+Projects to investigate: - Wine: Windows API compatibility.
+https://gitlab.winehq.org/wine/wine - Box64: x86-64 dynamic binary
+translation. https://github.com/ptitSeb/box64 - FEX: x86-64 execution on
+ARM64. https://github.com/FEX-Emu/FEX - Hangover: Wine-related
+cross-architecture work. https://github.com/AndreRH/hangover -
+XaW64-Wine: investigate its Bionic-native Wine/Box64 approach.
+https://github.com/ar37-rs/xaw64-wine
+
+These are research candidates, not guaranteed drop-in components.
+Inspect their current status, build instructions, licenses, supported
+ABIs, Android compatibility, and integration requirements before
+choosing.
+
+C. Do not assume ARM64EC solves everything Investigate ARM64EC and Wine
+WoW64 as possible parts of the architecture, but do not make them
+mandatory assumptions. Verify actual ABI compatibility, toolchain
+support, calling conventions, loader behavior, and integration with the
+selected translator.
+
+D. 32-bit support requires a real plan Do not assume that a 64-bit
+translator automatically supports 32-bit x86. Investigate Wine WoW64 and
+a compatible 32-bit execution/translation path. Document limitations for
+each architecture and Android device.
+
+E. No fake “selective Windows” Selective loading means dependency-driven
+initialization and avoiding optional subsystems until requested. It does
+NOT mean removing essential process, memory, loader, synchronization, or
+system API functionality required by Wine or the application.
+
+============================================================ 4. PROPOSED
+HIGH-LEVEL ARCHITECTURE
+============================================================
+
+ANDROID FRONTEND - Kotlin - Jetpack Compose - Android Storage Access
+Framework for EXE selection - Application library and recent files -
+Analysis results - Runtime download manager - Application window host -
+Settings and diagnostics
+
+RUNTIME CONTROLLER - Application session management - Runtime/package
+selection - Compatibility profile selection - Resource policy -
+Lifecycle coordination - Logging and crash reporting
+
+NATIVE CORE (C/C++) - PE executable analyzer - Import and dependency
+analyzer - Runtime bridge - Process/session integration - Compatibility
+diagnostics
+
+WINDOWS COMPATIBILITY - Wine components selected after feasibility
+research - Windows DLL/API implementation - PE loader and process
+behavior through the chosen compatibility stack - Dynamic DLL loading
+and symbol resolution
+
+CPU EXECUTION - Native ARM64 path where genuinely supported - x86-64
+translation through a selected engine such as FEX or Box64 - A
+separately validated 32-bit x86 path - Translation cache where supported
+and safe
+
+GRAPHICS - Basic 2D/GDI/window path first - Vulkan capability
+detection - DXVK for supported Direct3D 9/10/11 applications - VKD3D for
+supported Direct3D 12 applications - Device/driver-specific capability
+checks - Do not initialize 3D translation for applications that do not
+need it
+
+ANDROID HARDWARE BRIDGE - Bionic and Android NDK integration - Vulkan
+and graphics capability detection - Audio - Input - Storage access -
+Memory monitoring - Thermal monitoring - Android lifecycle and
+background restrictions
+
+PACKAGE SYSTEM - Signed package manifest - Package/version metadata -
+Architecture and device compatibility metadata - Dependency
+declarations - Hash verification - Download/resume - Atomic
+installation - Rollback - Cleanup and storage management
+
+============================================================ 5. FIRST
+PROTOTYPE: DIRECTRUN v0.1
+============================================================
+
+The first prototype is an Android EXE analyzer and runtime package
+manager. It is NOT yet a functioning Windows application runtime.
+
+Why start here: - It creates a real APK that can be tested on Android. -
+It validates the Android project and native build pipeline. - It builds
+the executable-inspection foundation. - It avoids pretending that
+Windows execution is solved before it is. - It provides useful
+diagnostics for later runtime integration.
+
+V0.1 FEATURES
+
+1.  Android launcher
+    -   Opens reliably on supported Android versions.
+    -   Clean, lightweight interface.
+    -   No root permission request.
+    -   No cloud dependency.
+2.  EXE import
+    -   Use Android’s Storage Access Framework.
+    -   Do not request broad storage access unnecessarily.
+    -   Handle large files, cancellation, invalid files, and permission
+        failures.
+3.  PE analyzer
+    -   Validate DOS header and PE signature.
+    -   Parse COFF header and optional header safely.
+    -   Detect machine architecture:
+        -   IMAGE_FILE_MACHINE_I386 (x86)
+        -   IMAGE_FILE_MACHINE_AMD64 (x86-64)
+        -   IMAGE_FILE_MACHINE_ARM64
+    -   Detect PE32 versus PE32+.
+    -   Detect subsystem (GUI/console and other values).
+    -   Read section metadata.
+    -   Parse import directory and imported DLL names/functions where
+        possible.
+    -   Detect malformed, truncated, or suspicious input safely.
+    -   Avoid trusting offsets or lengths from the executable.
+    -   Do not execute the file during analysis.
+4.  Dependency report
+    -   Show imported DLLs and symbols.
+    -   Distinguish static imports from dependencies that may be loaded
+        dynamically at runtime.
+    -   Clearly state that static import analysis cannot discover every
+        LoadLibrary/GetProcAddress dependency.
+    -   Do not claim that an imported DLL is supported merely because it
+        exists.
+5.  Device capability report
+    -   Android version and supported ABI information.
+    -   CPU architecture information available through supported APIs.
+    -   RAM class / memory information.
+    -   Vulkan availability and relevant capabilities.
+    -   Available storage.
+    -   Thermal status where supported.
+    -   Do not promise exact GPU compatibility based on vendor name
+        alone.
+6.  Runtime package manager foundation
+    -   Read a local/test package manifest.
+    -   Validate schema and package metadata.
+    -   Verify cryptographic hashes.
+    -   Design signature verification before any production package
+        downloads.
+    -   No arbitrary executable code from untrusted sources.
+    -   Do not load downloaded native code until authenticity,
+        compatibility, and Android dynamic-code restrictions have been
+        reviewed.
+7.  Diagnostics
+    -   Analysis logs
+    -   Clear error messages
+    -   Exportable diagnostic report
+    -   No sensitive file contents or personal data in logs by default
+
+============================================================ 6. V0.1
+USER INTERFACE
+============================================================
+
+Screens:
+
+A. Home - DirectRun branding - Import Windows application - Application
+library - Recent analyses - Device/runtime status
+
+B. Import - Android file picker - File name and size - Analysis
+progress - Cancel action
+
+C. Analysis result - Executable name - Architecture - PE format -
+Subsystem - Imported DLL list - Dependency warnings - Compatibility
+status: “Not tested”, “Potentially compatible”, or “Known limitation” -
+Never display an invented compatibility percentage
+
+D. Device capability - CPU/ABI information - RAM information - Vulkan
+support - Android version - Thermal capability/status where available
+
+E. Runtime manager - Installed package versions - Available optional
+components - Package verification status - Download/install progress -
+Remove/repair/update actions
+
+F. Settings - Diagnostics - Storage usage - Package channel - Resource
+profile placeholder - About/licenses
+
+UI direction: - Modern, lightweight Android design - Individual Windows
+application windows will be implemented in a later milestone inside
+DirectRun’s own activity. - Avoid unnecessary animations and heavy UI
+dependencies.
+
+============================================================ 7.
+REPOSITORY STRUCTURE
+============================================================
+
+DirectRun/ android/ app/ src/main/ java/…/directrun/ ui/ home/ import/
+analyzer/ device/ runtime_manager/ settings/ core/ pe_analyzer/
+dependency_resolver/ hardware_detector/ package_manager/ cpp/ pe_parser/
+dependency/ jni/ build.gradle.kts build.gradle.kts
+
+native/ pe_parser/ runtime_bridge/ diagnostics/
+
+engine/ wine/ cpu_translation/ graphics/ android_compat/
+
+packages/ manifests/ schemas/ verification/
+
+compatibility/ reports/ test_apps/
+
+benchmarks/ workloads/ results/
+
+tests/ unit/ integration/ fuzz/
+
+docs/ architecture/ decisions/ research/ build/
+
+CMakeLists.txt README.md LICENSES.md
+
+The directory layout may be adjusted after examining the actual upstream
+projects and their build systems. Do not create empty modules just to
+match this tree.
+
+============================================================ 8.
+IMPLEMENTATION ROADMAP AND TODO
+============================================================
+
+PHASE 0 — RESEARCH AND FEASIBILITY
+
+[ ] Inspect Wine’s current Android/Bionic build options. [ ] Inspect
+XaW64-Wine and determine exactly what it provides. [ ] Compare Box64 and
+FEX for Android/ARM64 integration. [ ] Research Wine WoW64 and 32-bit
+x86 support. [ ] Investigate ARM64 Windows PE support separately. [ ]
+Investigate Android NDK, Bionic, linker and executable-memory
+constraints. [ ] Review Android restrictions on dynamically loaded code.
+[ ] Investigate Vulkan support across Adreno, Mali and other ARM64 GPUs.
+[ ] Review licenses and redistribution requirements for every
+dependency. [ ] Create an architecture decision record documenting
+chosen components. [ ] Build a small feasibility matrix: supported,
+experimental, unsupported.
+
+Exit criteria: A documented, reproducible plan for building the analyzer
+and a separate evidence-based plan for the first real Wine execution
+experiment.
+
+PHASE 1 — ANDROID FOUNDATION
+
+[ ] Create Android project. [ ] Configure Kotlin, Jetpack Compose and
+Android NDK. [ ] Configure CMake native build. [ ] Set minimum and
+target Android SDK versions based on current requirements. [ ] Create
+application navigation. [ ] Implement Storage Access Framework file
+selection. [ ] Implement native/JNI communication. [ ] Add structured
+logging and diagnostics. [ ] Build and install a debug APK on a physical
+ARM64 phone. [ ] Test lifecycle, file permissions, cancellation and
+error handling.
+
+Exit criteria: APK installs, opens, imports a file and communicates with
+native code.
+
+PHASE 2 — PE ANALYZER
+
+[ ] Implement safe DOS/PE signature validation. [ ] Parse COFF and
+optional headers. [ ] Detect x86, x86-64 and ARM64. [ ] Detect
+PE32/PE32+. [ ] Detect subsystem. [ ] Parse sections. [ ] Parse import
+directory. [ ] Parse imported DLLs and symbols. [ ] Handle malformed and
+truncated files. [ ] Add unit tests using legally distributable test
+executables. [ ] Add fuzz tests for parser robustness. [ ] Add
+dependency report UI. [ ] Add exportable analysis report.
+
+Exit criteria: Correct analysis of a test corpus, safe failure on
+malformed inputs, and tests for all supported PE header variants.
+
+PHASE 3 — DEVICE AND PACKAGE MANAGEMENT
+
+[ ] Detect Android ABI and relevant device capabilities. [ ] Detect
+Vulkan support and capabilities. [ ] Collect memory and thermal
+information through supported Android APIs. [ ] Define versioned package
+manifest schema. [ ] Define package dependency model. [ ] Implement hash
+verification. [ ] Implement signature verification design and tests. [ ]
+Implement download/resume and cancellation. [ ] Implement atomic package
+installation. [ ] Implement rollback and cleanup. [ ] Store packages in
+private app storage. [ ] Add package compatibility checks. [ ] Add tests
+for corrupt, interrupted, outdated and incompatible packages.
+
+Exit criteria: A test package can be downloaded or supplied locally,
+verified, installed, listed, removed and rolled back safely. Do not
+execute arbitrary packages.
+
+PHASE 4 — FIRST WINDOWS EXECUTION EXPERIMENT
+
+[ ] Select one upstream Wine integration path based on Phase 0 evidence.
+[ ] Build the smallest reproducible Wine runtime for Android/ARM64. [ ]
+Document all required libraries and runtime dependencies. [ ] Establish
+a controlled application execution process/session. [ ] Test a minimal
+Windows console program. [ ] Test a minimal Windows GUI program. [ ]
+Capture startup time, RAM, CPU, crashes and logs. [ ] Verify file access
+and process cleanup. [ ] Document every compatibility limitation. [ ] Do
+not claim 32-bit support until a real 32-bit test passes.
+
+Exit criteria: At least one simple Windows application runs locally on
+an unrooted Android device through the selected Wine integration path.
+
+PHASE 5 — APPLICATION WINDOWS
+
+[ ] Design application surface/container inside DirectRun activity. [ ]
+Implement window sizing and lifecycle. [ ] Implement
+close/minimize/maximize. [ ] Implement touch input. [ ] Implement
+keyboard input. [ ] Implement mouse input. [ ] Implement clipboard
+bridge with user-visible permissions/behavior. [ ] Test focus, rotation,
+pause/resume and process crashes. [ ] Investigate multiple independent
+application sessions.
+
+Exit criteria: A simple Windows GUI application is usable inside an
+individual DirectRun application window.
+
+PHASE 6 — CPU AND ARCHITECTURE SUPPORT
+
+[ ] Benchmark native ARM64-compatible execution paths. [ ] Integrate one
+x86-64 translator experimentally. [ ] Compare FEX and Box64 using the
+same workloads. [ ] Investigate translation cache behavior and safe
+cache invalidation. [ ] Investigate 32-bit x86 through Wine WoW64 and a
+compatible execution path. [ ] Test x86-64 Windows applications. [ ]
+Test 32-bit Windows applications. [ ] Test ARM64 Windows PE applications
+only where the compatibility stack genuinely supports them. [ ] Document
+per-device and per-application limitations.
+
+Exit criteria: Separate, reproducible test results for each
+architecture. Do not advertise an architecture as supported based on
+compilation alone.
+
+PHASE 7 — GRAPHICS, AUDIO AND INPUT
+
+[ ] Implement basic 2D/GDI-compatible display path. [ ] Detect graphics
+API requirements. [ ] Add Vulkan capability checks. [ ] Investigate DXVK
+for Direct3D 9/10/11. [ ] Investigate VKD3D for Direct3D 12. [ ] Test
+Adreno devices. [ ] Test Mali devices. [ ] Add audio integration. [ ]
+Improve mouse, keyboard and controller support. [ ] Avoid initializing
+optional graphics/audio components when unused.
+
+Exit criteria: Documented graphics compatibility matrix with real
+device/application tests.
+
+PHASE 8 — RESOURCE MANAGEMENT AND OPTIMIZATION
+
+[ ] Measure baseline idle RAM. [ ] Measure application startup time. [ ]
+Measure peak RAM. [ ] Measure CPU use during idle and active workloads.
+[ ] Measure energy use under repeatable conditions. [ ] Record thermal
+behavior and sustained performance. [ ] Implement lazy
+optional-component loading where safe. [ ] Release unused resources when
+safe. [ ] Bound caches by storage and memory policy. [ ] Respond to
+Android memory pressure. [ ] Respond to Android thermal status. [ ]
+Avoid background work when no application is running. [ ] Compare
+low-end, mid-range and flagship devices. [ ] Compare with Winlator using
+equivalent workloads where possible.
+
+Exit criteria: Publish reproducible measurements and demonstrate
+improvements without reducing compatibility or stability unexpectedly.
+
+============================================================ 9.
+PERFORMANCE AND TESTING POLICY
+============================================================
+
+Do not use marketing claims such as “runs on every phone”, “near-native
+speed”, or “uses almost no RAM” without measurements.
+
+Test at least these device classes: - Low-end: 2–4 GB RAM - Mid-range:
+6–8 GB RAM - Flagship: 12 GB or more
+
+Test multiple ARM64 GPU families where available: - Qualcomm Adreno -
+ARM Mali - Other ARM64 GPU implementations
+
+Record: - Device model and Android version - CPU and GPU details -
+Runtime/package versions - Application and workload - Startup time -
+Idle and peak memory - CPU utilization - Energy consumption - Thermal
+status and sustained performance - Crashes and compatibility failures
+
+Use identical workloads and repeat tests. Distinguish cold-start from
+warm-start results. Do not compare unrelated workloads.
+
+============================================================ 10.
+SECURITY AND RELIABILITY REQUIREMENTS
+============================================================
+
+[ ] No root requirement. [ ] No cloud execution. [ ] No arbitrary shell
+command execution from imported EXE files. [ ] Treat every imported EXE
+and DLL as untrusted input. [ ] Parse files defensively and fuzz the PE
+parser. [ ] Verify downloaded runtime package signatures and hashes. [ ]
+Use HTTPS for package delivery. [ ] Use signed, versioned manifests. [ ]
+Prevent path traversal during package extraction. [ ] Keep runtime data
+in app-private storage by default. [ ] Avoid private Android APIs. [ ]
+Respect Android executable-memory and dynamic-code policies. [ ] Isolate
+application sessions where feasible. [ ] Provide clear warnings that
+Windows applications can be malicious. [ ] Never claim that Wine
+compatibility is a security sandbox. [ ] Do not silently upload
+executable files, logs, or user data. [ ] Document third-party licenses
+and notices.
+
+============================================================ 11.
+IMPORTANT ENGINEERING RISKS
+============================================================
+
+1.  Bionic versus glibc Many Linux projects expect glibc, while Android
+    uses Bionic. A compatibility strategy must be demonstrated; do not
+    assume Linux binaries can run directly.
+
+2.  Android process and executable-memory restrictions Dynamic
+    translators and runtime-loaded native components may encounter
+    Android security restrictions. Validate the approach on current
+    Android versions.
+
+3.  32-bit x86 support This is a separate engineering challenge. Do not
+    assume x86-64 support implies 32-bit support.
+
+4.  Windows API completeness A PE parser is not a Windows runtime. Wine
+    or another compatible implementation must provide the required
+    Windows behavior.
+
+5.  Graphics-driver differences Vulkan support and driver quality vary
+    across GPUs. Provide capability checks and graceful fallback.
+
+6.  ARM64EC assumptions Treat ARM64EC as a research option, not a
+    universal solution. Validate ABI and runtime interoperability before
+    adopting it.
+
+7.  Thermal and memory pressure Android may reclaim memory or terminate
+    processes. DirectRun must handle suspension, termination and
+    recovery safely.
+
+8.  Package size On-demand downloads reduce the initial APK size but do
+    not eliminate the total storage required by Wine, translators,
+    graphics libraries and application data.
+
+============================================================ 12. FIRST
+DEVELOPMENT SESSION — EXACT TODO
+============================================================
+
+Start here. Do not attempt to implement the entire runtime in one pass.
+
+[ ] Inspect the development environment and available Android SDK/NDK. [
+] Create the DirectRun repository structure. [ ] Initialize a buildable
+Android application. [ ] Add a minimal Jetpack Compose home screen. [ ]
+Add an EXE import button using Storage Access Framework. [ ] Pass the
+selected file URI safely to the analyzer. [ ] Implement a native PE
+header parser. [ ] Return architecture, PE format and subsystem to
+Kotlin. [ ] Display analysis results. [ ] Add unit tests for valid and
+invalid PE files. [ ] Build a debug APK. [ ] Install and test it on a
+physical ARM64 Android device. [ ] Report build/test results and
+remaining issues.
+
+Do not begin Wine integration until the Android foundation and analyzer
+build and pass their tests.
+
+============================================================ 13.
+INSTRUCTIONS FOR THE CODING AGENT
+============================================================
+
+Work as a senior Android NDK, C/C++, operating-systems and
+compatibility-runtime engineer.
+
+Before coding: - Read this complete plan. - Inspect the repository and
+development environment. - Verify current upstream documentation and
+source code. - Check dependency licenses and build requirements. -
+Identify technical assumptions that are not yet proven. - Propose a
+short implementation plan for the current milestone.
+
+While coding: - Work incrementally. - Build and test after each
+meaningful change. - Do not replace proven upstream components with
+speculative rewrites. - Do not fake Windows compatibility or produce
+placeholder execution results. - Do not claim a feature works without a
+reproducible test. - Keep low-end Android devices in mind. - Keep
+modules small and interfaces documented. - Add tests for parsers,
+package verification and resource handling. - Preserve existing working
+functionality. - Document build commands and required dependencies. -
+Record architectural decisions and known limitations.
+
+When blocked: - Explain the exact technical blocker. - Show relevant
+logs and the failing command. - Investigate alternatives before making a
+major architecture change. - Do not silently remove 32-bit support,
+no-root support, or local-only execution requirements.
+
+At the end of each milestone, report: 1. What was implemented. 2. Files
+changed. 3. Build/test commands executed. 4. Actual test results. 5.
+Known limitations. 6. Next milestone.
+
+Never claim that DirectRun can run Windows EXE files until the first
+real Windows execution test succeeds on a physical, unrooted Android
+device.
+
+============================================================ 14.
+DEFINITION OF SUCCESS
+============================================================
+
+V0.1 is successful when: - A normal Android APK installs without root. -
+A user can select a Windows EXE. - The analyzer safely identifies
+supported PE architectures and metadata. - Imported dependencies are
+displayed accurately. - Device capabilities are reported. - Runtime
+packages can be verified and managed safely. - The APK remains usable on
+low-end ARM64 devices.
+
+The larger DirectRun project is successful when: - Real 32-bit and
+64-bit Windows applications can be launched locally on supported ARM64
+Android devices. - Applications appear in individual windows inside
+DirectRun. - Compatibility limitations are transparent. - Memory,
+battery, thermal behavior and performance are measured. - Low-end
+devices remain a first-class target.
+
+END OF DIRECTRUN V0.1 PLAN
