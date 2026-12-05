@@ -36,6 +36,10 @@ their existing jobs and routing.
   values, the Rust host probe. Absent by rule: no invented compatibility
   percentage, no testimonials, no logos, no benchmark, no fabricated execution
   result. The app has no network permission, so nothing is sent anywhere.
+- **Sweep** · `sloplint` does not parse Kotlin (waived above). GitHub Actions
+  run 47565413771 passed `native-tests`, `rust-engine` and `android`; the APK
+  artifact contains `libdirectrun_engine.so` with both JNI entry points
+  exported.
 
 ## The Floor, as it applies to a native app
 

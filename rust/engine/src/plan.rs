@@ -183,4 +183,24 @@ mod tests {
         let plan = evaluate(&bad);
         assert!(plan.reasons.iter().any(|r| r.contains("does not match")));
     }
+
+    #[test]
+    fn plan_serializes_camel_case_and_keeps_the_api_layer_missing() {
+        let plan = evaluate(&request("ARM64", Some("wine-arm64")));
+        let json = serde_json::to_string(&plan).unwrap();
+        assert!(json.contains("\"engineVersion\""));
+        assert!(json.contains("\"ready\":false"));
+        let api = plan
+            .steps
+            .iter()
+            .find(|s| s.title == "Windows API layer")
+            .unwrap();
+        assert!(!api.available, "no API layer exists, so this step must stay missing");
+        let cpu = plan
+            .steps
+            .iter()
+            .find(|s| s.title == "CPU translation")
+            .unwrap();
+        assert!(cpu.available, "ARM64 needs no translator");
+    }
 }
