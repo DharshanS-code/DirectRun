@@ -7,7 +7,7 @@ use jni::objects::{JClass, JString};
 use jni::sys::jstring;
 use jni::JNIEnv;
 
-fn to_jstring(env: &JNIEnv, value: Option<String>) -> jstring {
+fn to_jstring(env: &mut JNIEnv, value: Option<String>) -> jstring {
     match value {
         Some(json) => env
             .new_string(json)
@@ -19,7 +19,7 @@ fn to_jstring(env: &JNIEnv, value: Option<String>) -> jstring {
 
 #[no_mangle]
 pub extern "system" fn Java_dev_directrun_core_engine_NativeEngine_nativeProbe(
-    env: JNIEnv,
+    mut env: JNIEnv,
     _class: JClass,
 ) -> jstring {
     let payload = std::panic::catch_unwind(|| {
@@ -27,12 +27,12 @@ pub extern "system" fn Java_dev_directrun_core_engine_NativeEngine_nativeProbe(
     })
     .ok()
     .flatten();
-    to_jstring(&env, payload)
+    to_jstring(&mut env, payload)
 }
 
 #[no_mangle]
 pub extern "system" fn Java_dev_directrun_core_engine_NativeEngine_nativePlan(
-    env: JNIEnv,
+    mut env: JNIEnv,
     _class: JClass,
     request: JString,
 ) -> jstring {
@@ -46,5 +46,5 @@ pub extern "system" fn Java_dev_directrun_core_engine_NativeEngine_nativePlan(
     })
     .ok()
     .flatten();
-    to_jstring(&env, payload)
+    to_jstring(&mut env, payload)
 }
