@@ -39,8 +39,9 @@ data class EnginePlan(
 
 /**
  * What the Rust PE loader found. [layoutAccepted] says the file's structure
- * could be mapped on the ARM64 path; no page was mapped and no instruction was
- * executed. [reasons] lists everything that still blocks execution.
+ * could be mapped on the ARM64 path. The layout pass itself maps nothing; the
+ * dry-run mapper is a separate report. [reasons] lists everything that still
+ * blocks execution.
  */
 data class LoadReport(
     val parsed: Boolean,
@@ -54,6 +55,36 @@ data class LoadReport(
     val relocationCount: Int,
     val importedDllCount: Int,
     val layoutAccepted: Boolean,
+    val reasons: List<String>,
+)
+
+/**
+ * What the Rust dry-run mapper did. [built] means a bounded image was copied
+ * into anonymous read/write memory, relocated, probed and then unmapped. The
+ * mapping was never executable and no import was resolved. [discarded] confirms
+ * the memory was released before this report reached Kotlin.
+ */
+data class ImageReport(
+    val built: Boolean,
+    val error: String?,
+    val machine: String,
+    val preferredBase: Long,
+    val baseAddress: Long,
+    val relocationDelta: Long,
+    val imageSize: Long,
+    val headersCopied: Long,
+    val sectionsCopied: Int,
+    val bytesCopied: Long,
+    val zeroFilledBytes: Long,
+    val relocationsApplied: Int,
+    val importDllCount: Int,
+    val importFunctionCount: Int,
+    val importDlls: List<String>,
+    val importsTruncated: Boolean,
+    val entryPoint: Long,
+    val entryBytes: Long,
+    val entryWords: List<Long>,
+    val discarded: Boolean,
     val reasons: List<String>,
 )
 
@@ -84,6 +115,8 @@ object NativeEngine {
 
     private external fun nativeLoad(fileDescriptor: Int): String?
 
+    private external fun nativeDryRun(fileDescriptor: Int): String?
+
     fun probe(): HostProbe? {
         if (!loaded) return null
         val raw = runCatching { nativeProbe() }.getOrNull() ?: return null
@@ -98,6 +131,17 @@ object NativeEngine {
         if (!loaded) return null
         val raw = runCatching { nativeLoad(fileDescriptor) }.getOrNull() ?: return null
         return runCatching { gson.fromJson(raw, LoadReport::class.java) }.getOrNull()
+    }
+
+    /**
+     * Builds a bounded, non-executable copy of the image, applies relocations,
+     * reads the entry bytes and unmaps it. Never executes or resolves imports.
+     * The caller keeps the descriptor open for the call.
+     */
+    fun dryRun(fileDescriptor: Int): ImageReport? {
+        if (!loaded) return null
+        val raw = runCatching { nativeDryRun(fileDescriptor) }.getOrNull() ?: return null
+        return runCatching { gson.fromJson(raw, ImageReport::class.java) }.getOrNull()
     }
 
     fun plan(request: EngineRequest): EnginePlan? {

@@ -1,13 +1,15 @@
 # Rust engine host (Phase 4 groundwork)
 
-The `rust/engine` crate is a host probe, a launch-plan evaluator and a PE image
-inspector. It exists to make the next phase testable without pretending it is
-finished.
+The `rust/engine` crate is a host probe, a launch-plan evaluator, a PE image
+inspector and a dry-run image mapper. It exists to make the next phase testable
+without pretending it is finished.
 
 **It does not execute anything.** The inspector parses a PE image and validates
-its layout; it never maps a page or transfers control. There is no Wine build,
-no CPU translator and no display bridge in this crate. Every plan it returns has
-`ready: false`.
+its layout; the mapper copies the image into bounded read/write anonymous
+memory, applies base relocations, reads the entry bytes and unmaps it. The
+mapping is never made executable and no import is resolved. There is no Wine
+build, no CPU translator and no display bridge in this crate. Every plan it
+returns has `ready: false`.
 
 ## What it does
 
@@ -23,7 +25,11 @@ no CPU translator and no display bridge in this crate. Every plan it returns has
 - Inspects a PE image from an open, read-only file descriptor: DOS/COFF/optional
   headers for PE32 and PE32+, the section table, the base relocation blocks and
   the import descriptors. The report is described below.
-- Exposes three JNI entry points to Kotlin. All return JSON or null; none throws.
+- Maps a dry-run image from the same descriptor: headers and section raw data
+  into anonymous read/write memory, DIR64 relocations with the mapping delta,
+  import DLL names and function counts, and the first entry-point words. The
+  mapping is unmapped before the report is returned.
+- Exposes four JNI entry points to Kotlin. All return JSON or null; none throws.
 
 ## Contract
 
@@ -35,6 +41,7 @@ Kotlin: `dev.directrun.core.engine.NativeEngine` in
 | `NativeEngine.nativeProbe()` | `Java_dev_directrun_core_engine_NativeEngine_nativeProbe` |
 | `NativeEngine.nativePlan(json)` | `Java_dev_directrun_core_engine_NativeEngine_nativePlan` |
 | `NativeEngine.nativeLoad(fd)` | `Java_dev_directrun_core_engine_NativeEngine_nativeLoad` |
+| `NativeEngine.nativeDryRun(fd)` | `Java_dev_directrun_core_engine_NativeEngine_nativeDryRun` |
 
 JSON is camelCase on both sides (`#[serde(rename_all = "camelCase")]`):
 
@@ -96,16 +103,66 @@ never a compatibility claim. x86-64, x86 and unknown machines
 get `layoutAccepted: false` and a reason naming the missing CPU path; every
 other layout defect adds its own reason. The report is stored with the analysis
 and shown on the readiness screen, where the "PE image layout" check and loader
-card repeat that nothing was mapped or executed.
+card state that the layout pass alone executes nothing.
+
+## In-memory image dry run
+
+`mapper.rs` runs only when the loader accepted an ARM64 layout. It reserves one
+anonymous mapping with `mmap(PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS)`
+and never adds `PROT_EXEC`. It copies the headers and each section's raw data,
+leaves the untouched pages zero-filled, applies every `DIR64` base relocation
+with `delta = mapping_address - preferred_image_base`, walks each import
+descriptor's thunk array for a bounded function count and DLL name list, and
+reads up to four 32-bit words at the entry RVA. It then `munmap`s the mapping
+before returning. The report carries `discarded: true` only after that release.
+
+Bounds: 128 MiB mapped image, 4096 imported functions per descriptor walk, 32
+reported DLL names, 16 entry bytes. The loader's 256 MiB / 96-section / 64 MiB
+read caps still apply first. A malformed block, an out-of-image relocation
+target, an unsupported relocation type or an unreadable import name fails the
+build instead of producing a partial image.
+
+```json
+{
+  "built": true,
+  "error": null,
+  "machine": "ARM64",
+  "preferredBase": 5368709120,
+  "baseAddress": 140234567890000,
+  "relocationDelta": 139719288137040,
+  "imageSize": 8192,
+  "headersCopied": 512,
+  "sectionsCopied": 1,
+  "bytesCopied": 512,
+  "zeroFilledBytes": 7168,
+  "relocationsApplied": 1,
+  "importDllCount": 1,
+  "importFunctionCount": 0,
+  "importDlls": ["KERNEL32.dll"],
+  "importsTruncated": false,
+  "entryPoint": 4096,
+  "entryBytes": 16,
+  "entryWords": [0, 0, 0, 0],
+  "discarded": true,
+  "reasons": []
+}
+```
+
+This proves the mapping, copy and relocation arithmetic on the device. It does
+**not** prove that the code runs: imports are still unresolved, no Windows API
+exists, no thread is created, and nothing is decoded or executed. x86-64 and
+x86 files return `built: false` with a reason naming the missing CPU path.
 
 ## Build
 
 CI builds it twice:
 
 1. `rust-engine` job — `cargo test` on the Linux host (probe and evaluator
-   unit tests, including "never ready without a loader", plus loader tests over
-   a synthetic arm64 image, an x86-64 image, a truncated file, an out-of-range
-   section and an unsupported relocation type).
+   unit tests, plus loader and mapper tests over generated PE fixtures: an
+   ARM64 PE32+ image, a PE32 image, an x86-64 image, a truncated file, an
+   out-of-range section, an unsupported relocation type, a relocated u64 read
+   back from the buffer, thunk counting, a refused oversized image, and a
+   deterministic malformed-input sweep that asserts no panic).
 2. `android` job — installs the `aarch64-linux-android` target and
    `cargo-ndk 3.5.4`, builds `--release`, and writes
    `android/app/src/main/jniLibs/arm64-v8a/libdirectrun_engine.so` before the
@@ -123,7 +180,8 @@ Actions is authoritative.
 
 ## What Phase 4 still needs
 
-The loader groundwork closes none of these gates; it parses and validates only.
+The loader and dry-run mapper close none of these gates; they inspect, copy and
+discard an image but never resolve an import or transfer control.
 
 1. A reproducible Wine/ARM64 build (or an honest subset) that can be licensed
    and shipped.

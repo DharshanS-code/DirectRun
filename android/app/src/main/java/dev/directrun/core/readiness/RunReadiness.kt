@@ -1,6 +1,8 @@
 package dev.directrun.core.readiness
 
+import dev.directrun.core.device.formatBytes
 import dev.directrun.core.engine.EnginePlan
+import dev.directrun.core.engine.ImageReport
 import dev.directrun.core.engine.LoadReport
 import dev.directrun.core.pe.PeAnalysis
 import dev.directrun.core.pe.PeMachine
@@ -40,6 +42,7 @@ object RunReadinessEvaluator {
         androidSdk: Int,
         enginePlan: EnginePlan? = null,
         loadReport: LoadReport? = null,
+        imageReport: ImageReport? = null,
     ): RunReadiness {
         val checks = mutableListOf<ReadinessCheck>()
         val blockers = mutableListOf<String>()
@@ -72,6 +75,48 @@ object RunReadinessEvaluator {
         )
         if (loadReport != null && (!loadReport.parsed || !loadReport.layoutAccepted)) {
             blockers += "The PE image loader did not accept this file's layout."
+        }
+
+        val imageDetail: String
+        val imageState: CheckState
+        if (loadReport == null) {
+            imageDetail = "No image construction was attempted."
+            imageState = CheckState.UNKNOWN
+        } else if (loadReport.machine != "ARM64") {
+            imageDetail = "Not attempted for ${loadReport.machine}; it needs a CPU " +
+                "path this build does not have."
+            imageState = CheckState.NOT_APPLICABLE
+        } else if (imageReport == null) {
+            imageDetail = "No image report exists for this file. Re-inspect it to " +
+                "build one."
+            imageState = CheckState.UNKNOWN
+        } else if (!imageReport.built) {
+            imageDetail = "Construction failed: " +
+                (imageReport.error ?: "the mapper gave no reason")
+            imageState = CheckState.FAIL
+        } else {
+            imageDetail = "Built ${formatBytes(imageReport.imageSize)} at " +
+                "${hex(imageReport.baseAddress)}, applied " +
+                "${imageReport.relocationsApplied} DIR64 relocation(s), recorded " +
+                "${imageReport.importFunctionCount} import function(s), then " +
+                (if (imageReport.discarded) {
+                    "unmapped the image. No instruction was executed."
+                } else {
+                    "reported without the discard flag. Treat that as a failure."
+                })
+            imageState = if (imageReport.discarded) CheckState.PASS else CheckState.FAIL
+        }
+        checks += ReadinessCheck(
+            title = "Image construction (dry run)",
+            detail = imageDetail,
+            state = imageState,
+        )
+        if (loadReport?.machine == "ARM64") {
+            val discarded = imageReport != null && imageReport.built &&
+                imageReport.discarded
+            if (!discarded) {
+                blockers += "The PE image could not be constructed and discarded in memory."
+            }
         }
 
         val arm64Device = supportedAbis.contains("arm64-v8a")
@@ -233,8 +278,10 @@ object RunReadinessEvaluator {
                 "Runtime packages can be imported and verified in the Runtime manager.",
                 "The Rust host probe and plan evaluator ship in this build, but they " +
                     "can only report and refuse; they do not execute.",
-                "The Rust loader validates PE layout and lists the base relocations a " +
-                    "real mapper would apply. It does not map pages or transfer control.",
+                "The Rust loader validates PE layout, then builds a bounded, " +
+                    "non-executable copy in anonymous memory, applies the base " +
+                    "relocations and unmaps it. It resolves no import and transfers " +
+                    "no control.",
                 "Phase 4 requires a reproducible Wine/ARM64 build and a successful test " +
                     "on a physical, unrooted device.",
                 "This screen will keep blocking launches until that engine exists.",

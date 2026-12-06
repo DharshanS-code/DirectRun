@@ -33,10 +33,10 @@ their existing jobs and routing.
   and privacy, device, safety, roadmap). Overlays: inspecting, analysis with
   four ruled tabs, run readiness with the engine plan, device report.
 - **Material** · Real: the parser's own counts, the Rust loader's layout report,
-  package bytes, device report values, the Rust host probe. Absent by rule: no
-  invented compatibility percentage, no testimonials, no logos, no benchmark,
-  no fabricated execution result. The app has no network permission, so nothing
-  is sent anywhere.
+  the dry-run image report, package bytes, device report values, the Rust host
+  probe. Absent by rule: no invented compatibility percentage, no testimonials,
+  no logos, no benchmark, no fabricated execution result. The app has no network
+  permission, so nothing is sent anywhere.
 - **Sweep** · `sloplint` does not parse Kotlin (waived above). GitHub Actions
   run 47603629830 passed `native-tests`, `rust-engine` (12 tests, including six
   loader tests) and `android`; the APK artifact contains

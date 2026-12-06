@@ -62,3 +62,17 @@ pub extern "system" fn Java_dev_directrun_core_engine_NativeEngine_nativeLoad(
     .flatten();
     to_jstring(&mut env, payload)
 }
+
+#[no_mangle]
+pub extern "system" fn Java_dev_directrun_core_engine_NativeEngine_nativeDryRun(
+    mut env: JNIEnv,
+    _class: JClass,
+    file_descriptor: jint,
+) -> jstring {
+    let payload = std::panic::catch_unwind(|| {
+        serde_json::to_string(&crate::mapper::dry_run_fd(file_descriptor)).ok()
+    })
+    .ok()
+    .flatten();
+    to_jstring(&mut env, payload)
+}

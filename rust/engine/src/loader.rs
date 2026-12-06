@@ -12,26 +12,26 @@
 use serde::Serialize;
 
 /// Refuse images whose parsed size would dominate a phone's memory.
-const MAX_IMAGE_BYTES: u64 = 256 * 1024 * 1024;
+pub(crate) const MAX_IMAGE_BYTES: u64 = 256 * 1024 * 1024;
 /// More sections than any sane image needs.
 const MAX_SECTIONS: usize = 96;
 /// The loader inspects at most this many bytes from the descriptor.
 const READ_CAP_BYTES: u64 = 64 * 1024 * 1024;
-const MAX_IMPORT_DESCRIPTORS: usize = 256;
-const MAX_RELOCATIONS: usize = 1_000_000;
-const MAX_DLL_NAME: usize = 256;
+pub(crate) const MAX_IMPORT_DESCRIPTORS: usize = 256;
+pub(crate) const MAX_RELOCATIONS: usize = 1_000_000;
+pub(crate) const MAX_DLL_NAME: usize = 256;
 
-const IMAGE_FILE_MACHINE_I386: u16 = 0x014C;
-const IMAGE_FILE_MACHINE_AMD64: u16 = 0x8664;
-const IMAGE_FILE_MACHINE_ARM64: u16 = 0xAA64;
+pub(crate) const IMAGE_FILE_MACHINE_I386: u16 = 0x014C;
+pub(crate) const IMAGE_FILE_MACHINE_AMD64: u16 = 0x8664;
+pub(crate) const IMAGE_FILE_MACHINE_ARM64: u16 = 0xAA64;
 
-const IMAGE_DIRECTORY_ENTRY_IMPORT: usize = 1;
-const IMAGE_DIRECTORY_ENTRY_BASERELOC: usize = 5;
+pub(crate) const IMAGE_DIRECTORY_ENTRY_IMPORT: usize = 1;
+pub(crate) const IMAGE_DIRECTORY_ENTRY_BASERELOC: usize = 5;
 const IMAGE_DIRECTORY_COUNT: usize = 16;
 
 /// IMAGE_REL_BASED_ABSOLUTE and IMAGE_REL_BASED_DIR64 cover ARM64 images.
-const REL_BASED_ABSOLUTE: u16 = 0;
-const REL_BASED_DIR64: u16 = 10;
+pub(crate) const REL_BASED_ABSOLUTE: u16 = 0;
+pub(crate) const REL_BASED_DIR64: u16 = 10;
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -72,40 +72,40 @@ impl LoadReport {
 }
 
 #[derive(Debug, Clone, Copy)]
-struct Section {
-    virtual_address: u32,
-    virtual_size: u32,
-    raw_size: u32,
-    raw_pointer: u32,
+pub(crate) struct Section {
+    pub(crate) virtual_address: u32,
+    pub(crate) virtual_size: u32,
+    pub(crate) raw_size: u32,
+    pub(crate) raw_pointer: u32,
 }
 
-struct Pe<'a> {
-    bytes: &'a [u8],
-    machine: u16,
-    magic: u16,
-    image_base: u64,
-    entry_point: u32,
-    image_size: u32,
-    size_of_headers: u32,
-    section_alignment: u32,
-    file_alignment: u32,
-    directories: Vec<(u32, u32)>,
-    sections: Vec<Section>,
+pub(crate) struct Pe<'a> {
+    pub(crate) bytes: &'a [u8],
+    pub(crate) machine: u16,
+    pub(crate) magic: u16,
+    pub(crate) image_base: u64,
+    pub(crate) entry_point: u32,
+    pub(crate) image_size: u32,
+    pub(crate) size_of_headers: u32,
+    pub(crate) section_alignment: u32,
+    pub(crate) file_alignment: u32,
+    pub(crate) directories: Vec<(u32, u32)>,
+    pub(crate) sections: Vec<Section>,
 }
 
-fn u16_at(bytes: &[u8], offset: usize) -> Option<u16> {
+pub(crate) fn u16_at(bytes: &[u8], offset: usize) -> Option<u16> {
     let end = offset.checked_add(2)?;
     let slice = bytes.get(offset..end)?;
     Some(u16::from_le_bytes([slice[0], slice[1]]))
 }
 
-fn u32_at(bytes: &[u8], offset: usize) -> Option<u32> {
+pub(crate) fn u32_at(bytes: &[u8], offset: usize) -> Option<u32> {
     let end = offset.checked_add(4)?;
     let slice = bytes.get(offset..end)?;
     Some(u32::from_le_bytes([slice[0], slice[1], slice[2], slice[3]]))
 }
 
-fn u64_at(bytes: &[u8], offset: usize) -> Option<u64> {
+pub(crate) fn u64_at(bytes: &[u8], offset: usize) -> Option<u64> {
     let end = offset.checked_add(8)?;
     let slice = bytes.get(offset..end)?;
     let mut raw = [0u8; 8];
@@ -113,7 +113,7 @@ fn u64_at(bytes: &[u8], offset: usize) -> Option<u64> {
     Some(u64::from_le_bytes(raw))
 }
 
-fn machine_name(machine: u16) -> &'static str {
+pub(crate) fn machine_name(machine: u16) -> &'static str {
     match machine {
         IMAGE_FILE_MACHINE_ARM64 => "ARM64",
         IMAGE_FILE_MACHINE_AMD64 => "x86-64",
@@ -122,7 +122,7 @@ fn machine_name(machine: u16) -> &'static str {
     }
 }
 
-fn rva_to_offset(pe: &Pe, rva: u32) -> Option<usize> {
+pub(crate) fn rva_to_offset(pe: &Pe, rva: u32) -> Option<usize> {
     let rva = rva as u64;
     if rva < pe.size_of_headers as u64 {
         let offset = rva as usize;
@@ -144,7 +144,7 @@ fn rva_to_offset(pe: &Pe, rva: u32) -> Option<usize> {
     None
 }
 
-fn parse(bytes: &[u8]) -> Result<Pe<'_>, String> {
+pub(crate) fn parse(bytes: &[u8]) -> Result<Pe<'_>, String> {
     if u16_at(bytes, 0) != Some(0x5A4D) {
         return Err("The file does not begin with an MZ signature.".to_string());
     }
@@ -486,7 +486,7 @@ pub fn inspect_fd(_fd: i32) -> LoadReport {
 }
 
 #[cfg(unix)]
-fn read_descriptor(fd: i32) -> Result<Vec<u8>, String> {
+pub(crate) fn read_descriptor(fd: i32) -> Result<Vec<u8>, String> {
     // SAFETY: fstat writes into a zeroed, correctly sized stat structure.
     let mut stat: libc::stat = unsafe { std::mem::zeroed() };
     if unsafe { libc::fstat(fd, &mut stat) } != 0 {
@@ -534,76 +534,7 @@ fn read_descriptor(fd: i32) -> Result<Vec<u8>, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    const FILE_LEN: usize = 0x400;
-    const NT: usize = 0x40;
-    const OPT: usize = 0x58;
-    const SECTION_TABLE: usize = 0x148;
-    const RAW: usize = 0x200;
-
-    fn put_u16(bytes: &mut [u8], offset: usize, value: u16) {
-        bytes[offset..offset + 2].copy_from_slice(&value.to_le_bytes());
-    }
-
-    fn put_u32(bytes: &mut [u8], offset: usize, value: u32) {
-        bytes[offset..offset + 4].copy_from_slice(&value.to_le_bytes());
-    }
-
-    fn put_u64(bytes: &mut [u8], offset: usize, value: u64) {
-        bytes[offset..offset + 8].copy_from_slice(&value.to_le_bytes());
-    }
-
-    /// A minimal PE32+ image: one .text section, one import descriptor and one
-    /// DIR64 relocation.
-    fn synthetic_pe(machine: u16) -> Vec<u8> {
-        let mut bytes = vec![0u8; FILE_LEN];
-        put_u16(&mut bytes, 0, 0x5A4D);
-        put_u32(&mut bytes, 0x3C, NT as u32);
-
-        put_u32(&mut bytes, NT, 0x0000_4550);
-        put_u16(&mut bytes, NT + 4, machine);
-        put_u16(&mut bytes, NT + 6, 1);
-        put_u16(&mut bytes, NT + 20, 0xF0);
-
-        put_u16(&mut bytes, OPT, 0x20B);
-        put_u32(&mut bytes, OPT + 16, 0x1000);
-        put_u64(&mut bytes, OPT + 24, 0x1_4000_0000);
-        put_u32(&mut bytes, OPT + 32, 0x1000);
-        put_u32(&mut bytes, OPT + 36, 0x200);
-        put_u32(&mut bytes, OPT + 56, 0x2000);
-        put_u32(&mut bytes, OPT + 60, 0x200);
-        put_u32(&mut bytes, OPT + 108, IMAGE_DIRECTORY_COUNT as u32);
-        put_u32(&mut bytes, OPT + 112 + IMAGE_DIRECTORY_ENTRY_IMPORT * 8, 0x1010);
-        put_u32(
-            &mut bytes,
-            OPT + 112 + IMAGE_DIRECTORY_ENTRY_IMPORT * 8 + 4,
-            40,
-        );
-        put_u32(&mut bytes, OPT + 112 + IMAGE_DIRECTORY_ENTRY_BASERELOC * 8, 0x1060);
-        put_u32(
-            &mut bytes,
-            OPT + 112 + IMAGE_DIRECTORY_ENTRY_BASERELOC * 8 + 4,
-            12,
-        );
-
-        bytes[SECTION_TABLE..SECTION_TABLE + 8].copy_from_slice(b".text\0\0\0");
-        put_u32(&mut bytes, SECTION_TABLE + 8, 0x100);
-        put_u32(&mut bytes, SECTION_TABLE + 12, 0x1000);
-        put_u32(&mut bytes, SECTION_TABLE + 16, 0x200);
-        put_u32(&mut bytes, SECTION_TABLE + 20, RAW as u32);
-        put_u32(&mut bytes, SECTION_TABLE + 36, 0x6000_0020);
-
-        // Import descriptor at RVA 0x1010, name at RVA 0x1040.
-        put_u32(&mut bytes, 0x210 + 12, 0x1040);
-        bytes[0x240..0x24D].copy_from_slice(b"KERNEL32.dll\0");
-
-        // Relocation block at RVA 0x1060: one DIR64 entry plus one ABSOLUTE.
-        put_u32(&mut bytes, 0x260, 0x1000);
-        put_u32(&mut bytes, 0x264, 12);
-        put_u16(&mut bytes, 0x268, 0xA000);
-        put_u16(&mut bytes, 0x26A, 0);
-        bytes
-    }
+    use crate::test_support::{put_u16, put_u32, synthetic_pe, synthetic_pe32, SECTION_TABLE};
 
     #[test]
     fn arm64_image_is_layout_accepted() {
@@ -628,6 +559,18 @@ mod tests {
         assert_eq!(report.machine, "x86-64");
         assert!(!report.layout_accepted);
         assert!(report.reasons.iter().any(|r| r.contains("translator")));
+    }
+
+    #[test]
+    fn pe32_image_is_parsed_through_the_32_bit_optional_header() {
+        let report = inspect_bytes(&synthetic_pe32(IMAGE_FILE_MACHINE_I386));
+        assert!(report.parsed, "error: {:?}", report.error);
+        assert_eq!(report.format, "PE32");
+        assert_eq!(report.machine, "x86");
+        assert_eq!(report.image_base, 0x0040_0000);
+        assert_eq!(report.entry_point, 0x1000);
+        assert!(!report.layout_accepted);
+        assert!(report.reasons.iter().any(|r| r.contains("32-bit")));
     }
 
     #[test]

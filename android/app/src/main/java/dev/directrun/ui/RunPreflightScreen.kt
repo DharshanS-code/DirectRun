@@ -31,6 +31,7 @@ import dev.directrun.AppViewModel
 import dev.directrun.Tab
 import dev.directrun.core.device.formatBytes
 import dev.directrun.core.engine.EnginePlan
+import dev.directrun.core.engine.ImageReport
 import dev.directrun.core.engine.LoadReport
 import dev.directrun.core.readiness.CheckState
 import dev.directrun.core.readiness.ReadinessCheck
@@ -157,6 +158,10 @@ fun RunPreflightScreen(
 
             item {
                 LoaderCard(view?.loadReport)
+            }
+
+            item {
+                ImageCard(view?.imageReport)
             }
 
             item {
@@ -356,7 +361,7 @@ private fun EnginePlanCard(plan: EnginePlan?) {
 private fun LoaderCard(report: LoadReport?) {
     SectionCard(
         title = "PE image loader",
-        subtitle = "Rust structure and layout pass. It maps nothing.",
+        subtitle = "Rust structure and layout pass. It reads bytes only.",
     ) {
         if (report == null) {
             Text(
@@ -413,8 +418,105 @@ private fun LoaderCard(report: LoadReport?) {
         }
         Spacer(Modifier.height(12.dp))
         Text(
-            "No page was mapped and no instruction was executed. An accepted layout " +
-                "is a structure result, not a compatibility claim.",
+            "This layout pass maps no page and executes no instruction. An accepted " +
+                "layout is a structure result, not a compatibility claim.",
+            style = MaterialTheme.typography.bodySmall,
+            color = Dusk.Muted,
+        )
+    }
+}
+
+@Composable
+private fun ImageCard(report: ImageReport?) {
+    SectionCard(
+        title = "Image construction (dry run)",
+        subtitle = "Rust mapper. Read/write anonymous memory, relocated, then unmapped.",
+    ) {
+        if (report == null) {
+            Text(
+                "No image report exists for this file. Re-inspect it to build one.",
+                style = MaterialTheme.typography.bodySmall,
+                color = Dusk.Muted,
+            )
+            return@SectionCard
+        }
+        if (!report.built) {
+            StatusWord("Not built", Tone.DANGER)
+            Spacer(Modifier.height(10.dp))
+            Text(
+                report.error ?: "The mapper did not build an image and gave no reason.",
+                style = MaterialTheme.typography.bodySmall,
+                color = Dusk.Ink2,
+            )
+            if (report.reasons.isNotEmpty()) {
+                Spacer(Modifier.height(8.dp))
+                report.reasons.forEach { reason ->
+                    Row(
+                        verticalAlignment = Alignment.Top,
+                        modifier = Modifier.padding(vertical = 3.dp),
+                    ) {
+                        Text("—", style = MaterialTheme.typography.bodySmall, color = Dusk.Rule)
+                        Spacer(Modifier.width(9.dp))
+                        Text(
+                            reason,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = Dusk.Ink2,
+                        )
+                    }
+                }
+            }
+            Spacer(Modifier.height(12.dp))
+            Text(
+                "Nothing ran. The mapper refuses machines it has no path for.",
+                style = MaterialTheme.typography.bodySmall,
+                color = Dusk.Muted,
+            )
+            return@SectionCard
+        }
+
+        StatusWord(
+            if (report.discarded) "Built and discarded" else "Built, discard unconfirmed",
+            if (report.discarded) Tone.POSITIVE else Tone.DANGER,
+        )
+        Spacer(Modifier.height(12.dp))
+        LedgerRow("Preferred base", hex(report.preferredBase), mono = true)
+        LedgerRow("Build address", hex(report.baseAddress), mono = true)
+        LedgerRow("Relocation delta", hex(report.relocationDelta), mono = true)
+        LedgerRow("Image size", formatBytes(report.imageSize))
+        LedgerRow("Headers copied", formatBytes(report.headersCopied))
+        LedgerRow("Sections copied", report.sectionsCopied.toString())
+        LedgerRow("Section bytes", formatBytes(report.bytesCopied))
+        LedgerRow("Zero-filled bytes", formatBytes(report.zeroFilledBytes))
+        LedgerRow("Relocations applied", report.relocationsApplied.toString())
+        LedgerRow(
+            "Imported DLLs",
+            if (report.importDlls.isEmpty()) {
+                report.importDllCount.toString()
+            } else {
+                "${report.importDllCount}: ${report.importDlls.joinToString(", ")}" +
+                    if (report.importsTruncated) " (list capped)" else ""
+            },
+        )
+        LedgerRow("Import functions", report.importFunctionCount.toString())
+        if (report.importsTruncated) {
+            LedgerRow("Import walk", "Capped; counts are lower bounds")
+        }
+        LedgerRow("Entry RVA", hex(report.entryPoint), mono = true)
+        LedgerRow(
+            "Entry bytes",
+            if (report.entryWords.isEmpty()) {
+                "0"
+            } else {
+                report.entryWords.joinToString(" ") { hex(it) }
+            },
+            mono = true,
+            showRule = false,
+        )
+        Spacer(Modifier.height(12.dp))
+        Text(
+            "The image lived in read/write anonymous memory, was never made " +
+                "executable, resolved no import, created no thread and executed no " +
+                "instruction. It was unmapped before this screen opened.",
             style = MaterialTheme.typography.bodySmall,
             color = Dusk.Muted,
         )

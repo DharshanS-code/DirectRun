@@ -29,8 +29,11 @@ also serializes the persisted history and package pointer book.
 
 - Every PE read is bounds-checked against the real file size.
 - Section and import counts, name lengths, and total symbols are capped.
-- The analyzer never maps or executes the file and never trusts PE-declared
-  offsets without validation.
+- The Kotlin analyzer never maps or executes the file and never trusts
+  PE-declared offsets without validation. The Rust dry-run mapper is a separate,
+  bounded pass: it copies an accepted ARM64 image into anonymous read/write
+  memory, applies relocations, reads the entry bytes and unmaps it. It never
+  marks the mapping executable, resolves an import or transfers control.
 - Static import analysis is explicitly presented as incomplete: dynamic
   `LoadLibrary`/`GetProcAddress` dependencies are not discovered.
 

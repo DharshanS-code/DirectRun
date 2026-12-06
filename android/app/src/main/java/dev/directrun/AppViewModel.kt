@@ -20,6 +20,7 @@ import dev.directrun.core.diagnostics.DiagnosticsBuilder
 import dev.directrun.core.engine.EnginePlan
 import dev.directrun.core.engine.EngineRequest
 import dev.directrun.core.engine.HostProbe
+import dev.directrun.core.engine.ImageReport
 import dev.directrun.core.engine.LoadReport
 import dev.directrun.core.engine.NativeEngine
 import dev.directrun.core.pe.AnalysisOutcome
@@ -162,19 +163,25 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             val inspected = withContext(Dispatchers.IO) {
                 runCatching { openAndAnalyze(resolver, uri) }
                     .getOrElse { error ->
-                        AnalysisOutcome.Failure(error.message ?: "Analysis failed.") to null
+                        Inspection(
+                            outcome = AnalysisOutcome.Failure(
+                                error.message ?: "Analysis failed."
+                            ),
+                            loadReport = null,
+                            imageReport = null,
+                        )
                     }
             }
             if (!isActive) return@launch
-            val (outcome, loadReport) = inspected
 
             val view = AnalysisView(
                 id = UUID.randomUUID().toString(),
                 name = metadata.name,
                 sizeBytes = metadata.sizeBytes,
                 analyzedAt = System.currentTimeMillis(),
-                outcome = outcome,
-                loadReport = loadReport,
+                outcome = inspected.outcome,
+                loadReport = inspected.loadReport,
+                imageReport = inspected.imageReport,
             )
             currentAnalysis = view
             readiness = null
@@ -256,6 +263,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             androidSdk = Build.VERSION.SDK_INT,
             enginePlan = plan,
             loadReport = view.loadReport,
+            imageReport = view.imageReport,
         )
         currentAnalysis = view
         overlay = Overlay.Preflight
@@ -534,17 +542,35 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         )
     }
 
+    private data class Inspection(
+        val outcome: AnalysisOutcome,
+        val loadReport: LoadReport?,
+        val imageReport: ImageReport?,
+    )
+
     private fun openAndAnalyze(
         resolver: ContentResolver,
         uri: Uri,
-    ): Pair<AnalysisOutcome, LoadReport?> {
+    ): Inspection {
         val descriptor = resolver.openFileDescriptor(uri, "r")
-            ?: return AnalysisOutcome.Failure("Could not open the selected file.") to null
+            ?: return Inspection(
+                AnalysisOutcome.Failure("Could not open the selected file."),
+                loadReport = null,
+                imageReport = null,
+            )
         return descriptor.use {
             val outcome = PeAnalyzer.analyze(it.fd)
-            // Inspect only a file the parser accepted, while the descriptor is open.
-            val report = if (outcome is AnalysisOutcome.Success) NativeEngine.load(it.fd) else null
-            outcome to report
+            // Inspect and dry-run only a file the parser accepted, while the
+            // descriptor is open. The dry run never executes or keeps memory.
+            if (outcome is AnalysisOutcome.Success) {
+                Inspection(
+                    outcome = outcome,
+                    loadReport = NativeEngine.load(it.fd),
+                    imageReport = NativeEngine.dryRun(it.fd),
+                )
+            } else {
+                Inspection(outcome, loadReport = null, imageReport = null)
+            }
         }
     }
 

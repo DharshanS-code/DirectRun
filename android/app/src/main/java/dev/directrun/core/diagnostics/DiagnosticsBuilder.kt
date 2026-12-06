@@ -4,6 +4,7 @@ import com.google.gson.Gson
 import dev.directrun.core.analysis.AnalysisView
 import dev.directrun.core.device.DeviceReport
 import dev.directrun.core.device.StorageSnapshot
+import dev.directrun.core.engine.ImageReport
 import dev.directrun.core.engine.LoadReport
 import dev.directrun.core.pe.AnalysisOutcome
 import dev.directrun.core.pe.PeAnalysis
@@ -88,6 +89,7 @@ object DiagnosticsBuilder {
             analyzedAt = view.analyzedAt,
             analysis = analysis,
             loader = view.loadReport,
+            image = view.imageReport,
             failureMessage = (view.outcome as? AnalysisOutcome.Failure)?.message,
             compatibilityLabel = readiness?.compatibilityLabel
                 ?: analysis?.let {
@@ -152,6 +154,7 @@ object DiagnosticsBuilder {
         val analyzedAt: Long,
         val analysis: PeAnalysis?,
         val loader: LoadReport?,
+        val image: ImageReport?,
         val failureMessage: String?,
         val compatibilityLabel: String?,
         val runHeadline: String?,
@@ -170,6 +173,7 @@ object DiagnosticsBuilder {
         "No Windows execution engine is integrated.",
         "Wine integration is Phase 4 and has not passed a physical-device test.",
         "CPU translation for x86 and x86-64 is not implemented.",
+        "The image dry run copies a bounded, non-executable mapping, applies base relocations and unmaps it; it resolves no import.",
         "Runtime package signatures are recorded but not verified.",
         "Static import analysis cannot discover LoadLibrary/GetProcAddress dependencies.",
     )
