@@ -29,10 +29,13 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import dev.directrun.AppViewModel
 import dev.directrun.Tab
+import dev.directrun.core.device.formatBytes
 import dev.directrun.core.engine.EnginePlan
+import dev.directrun.core.engine.LoadReport
 import dev.directrun.core.readiness.CheckState
 import dev.directrun.core.readiness.ReadinessCheck
 import dev.directrun.core.readiness.RunReadiness
+import java.util.Locale
 
 @Composable
 fun RunPreflightScreen(
@@ -150,6 +153,10 @@ fun RunPreflightScreen(
 
             item {
                 EnginePlanCard(viewModel.enginePlan)
+            }
+
+            item {
+                LoaderCard(view?.loadReport)
             }
 
             item {
@@ -346,6 +353,75 @@ private fun EnginePlanCard(plan: EnginePlan?) {
 }
 
 @Composable
+private fun LoaderCard(report: LoadReport?) {
+    SectionCard(
+        title = "PE image loader",
+        subtitle = "Rust structure and layout pass. It maps nothing.",
+    ) {
+        if (report == null) {
+            Text(
+                "No loader report exists for this file. Re-inspect it to build one.",
+                style = MaterialTheme.typography.bodySmall,
+                color = Dusk.Muted,
+            )
+            return@SectionCard
+        }
+        if (!report.parsed) {
+            StatusWord("Layout unreadable", Tone.DANGER)
+            Spacer(Modifier.height(10.dp))
+            Text(
+                report.error ?: "The loader rejected the file without a reason.",
+                style = MaterialTheme.typography.bodySmall,
+                color = Dusk.Ink2,
+            )
+            return@SectionCard
+        }
+
+        StatusWord(
+            if (report.layoutAccepted) "Layout accepted" else "Layout rejected",
+            if (report.layoutAccepted) Tone.POSITIVE else Tone.DANGER,
+        )
+        Spacer(Modifier.height(12.dp))
+        LedgerRow("Machine", report.machine, mono = true)
+        LedgerRow("Format", report.format)
+        LedgerRow("Image base", hex(report.imageBase), mono = true)
+        LedgerRow("Entry RVA", hex(report.entryPoint), mono = true)
+        LedgerRow("Image size", formatBytes(report.imageSize))
+        LedgerRow("Sections", report.sectionCount.toString())
+        LedgerRow("Base relocations", report.relocationCount.toString())
+        LedgerRow(
+            "Imported DLLs",
+            report.importedDllCount.toString(),
+            showRule = report.reasons.isEmpty(),
+        )
+        if (report.reasons.isNotEmpty()) {
+            Spacer(Modifier.height(10.dp))
+            report.reasons.forEach { reason ->
+                Row(
+                    verticalAlignment = Alignment.Top,
+                    modifier = Modifier.padding(vertical = 3.dp),
+                ) {
+                    Text("—", style = MaterialTheme.typography.bodySmall, color = Dusk.Rule)
+                    Spacer(Modifier.width(9.dp))
+                    Text(
+                        reason,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Dusk.Ink2,
+                    )
+                }
+            }
+        }
+        Spacer(Modifier.height(12.dp))
+        Text(
+            "No page was mapped and no instruction was executed. An accepted layout " +
+                "is a structure result, not a compatibility claim.",
+            style = MaterialTheme.typography.bodySmall,
+            color = Dusk.Muted,
+        )
+    }
+}
+
+@Composable
 private fun CheckRow(check: ReadinessCheck) {
     val tone = when (check.state) {
         CheckState.PASS -> Tone.POSITIVE
@@ -377,3 +453,5 @@ private fun CheckRow(check: ReadinessCheck) {
         )
     }
 }
+
+private fun hex(value: Long): String = String.format(Locale.US, "0x%X", value)

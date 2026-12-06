@@ -2,6 +2,7 @@ package dev.directrun.core.analysis
 
 import android.content.Context
 import com.google.gson.Gson
+import dev.directrun.core.engine.LoadReport
 import dev.directrun.core.pe.AnalysisOutcome
 import dev.directrun.core.pe.PeAnalysis
 
@@ -36,6 +37,7 @@ class AnalysisStore(context: Context) {
         val analyzedAt: Long = 0,
         val analysis: PeAnalysis? = null,
         val failure: String? = null,
+        val loadReport: LoadReport? = null,
     ) {
         fun toView(): AnalysisView? {
             val storedId = id?.takeIf { it.isNotBlank() } ?: return null
@@ -51,6 +53,7 @@ class AnalysisStore(context: Context) {
                 sizeBytes = sizeBytes,
                 analyzedAt = analyzedAt,
                 outcome = outcome,
+                loadReport = loadReport,
             )
         }
     }
@@ -62,6 +65,7 @@ class AnalysisStore(context: Context) {
         analyzedAt = analyzedAt,
         analysis = (outcome as? AnalysisOutcome.Success)?.analysis,
         failure = (outcome as? AnalysisOutcome.Failure)?.message,
+        loadReport = loadReport,
     )
 
     private companion object {

@@ -4,7 +4,7 @@
 //! treats a missing library or a rejected request as "probe unavailable".
 
 use jni::objects::{JClass, JString};
-use jni::sys::jstring;
+use jni::sys::{jint, jstring};
 use jni::JNIEnv;
 
 fn to_jstring(env: &mut JNIEnv, value: Option<String>) -> jstring {
@@ -43,6 +43,20 @@ pub extern "system" fn Java_dev_directrun_core_engine_NativeEngine_nativePlan(
     let payload = std::panic::catch_unwind(|| {
         let request: crate::plan::EngineRequest = serde_json::from_str(&input).ok()?;
         serde_json::to_string(&crate::plan::evaluate(&request)).ok()
+    })
+    .ok()
+    .flatten();
+    to_jstring(&mut env, payload)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_dev_directrun_core_engine_NativeEngine_nativeLoad(
+    mut env: JNIEnv,
+    _class: JClass,
+    file_descriptor: jint,
+) -> jstring {
+    let payload = std::panic::catch_unwind(|| {
+        serde_json::to_string(&crate::loader::inspect_fd(file_descriptor)).ok()
     })
     .ok()
     .flatten();

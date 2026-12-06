@@ -37,6 +37,26 @@ data class EnginePlan(
     val steps: List<EngineStep>,
 )
 
+/**
+ * What the Rust PE loader found. [layoutAccepted] says the file's structure
+ * could be mapped on the ARM64 path; no page was mapped and no instruction was
+ * executed. [reasons] lists everything that still blocks execution.
+ */
+data class LoadReport(
+    val parsed: Boolean,
+    val error: String?,
+    val machine: String,
+    val format: String,
+    val imageBase: Long,
+    val entryPoint: Long,
+    val imageSize: Long,
+    val sectionCount: Int,
+    val relocationCount: Int,
+    val importedDllCount: Int,
+    val layoutAccepted: Boolean,
+    val reasons: List<String>,
+)
+
 data class EngineRequest(
     val fileArchitecture: String,
     val fileFormat: String,
@@ -62,10 +82,22 @@ object NativeEngine {
 
     private external fun nativePlan(requestJson: String): String?
 
+    private external fun nativeLoad(fileDescriptor: Int): String?
+
     fun probe(): HostProbe? {
         if (!loaded) return null
         val raw = runCatching { nativeProbe() }.getOrNull() ?: return null
         return runCatching { gson.fromJson(raw, HostProbe::class.java) }.getOrNull()
+    }
+
+    /**
+     * Inspects an open, read-only descriptor. The caller keeps the descriptor
+     * open for the call; nothing is mapped or executed.
+     */
+    fun load(fileDescriptor: Int): LoadReport? {
+        if (!loaded) return null
+        val raw = runCatching { nativeLoad(fileDescriptor) }.getOrNull() ?: return null
+        return runCatching { gson.fromJson(raw, LoadReport::class.java) }.getOrNull()
     }
 
     fun plan(request: EngineRequest): EnginePlan? {

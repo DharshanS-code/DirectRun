@@ -1,9 +1,11 @@
 package dev.directrun.core.readiness
 
 import dev.directrun.core.engine.EnginePlan
+import dev.directrun.core.engine.LoadReport
 import dev.directrun.core.pe.PeAnalysis
 import dev.directrun.core.pe.PeMachine
 import dev.directrun.core.runtime.RuntimeManifest
+import java.util.Locale
 
 enum class CheckState { PASS, FAIL, UNKNOWN, NOT_APPLICABLE }
 
@@ -37,6 +39,7 @@ object RunReadinessEvaluator {
         installedPackages: List<RuntimeManifest>,
         androidSdk: Int,
         enginePlan: EnginePlan? = null,
+        loadReport: LoadReport? = null,
     ): RunReadiness {
         val checks = mutableListOf<ReadinessCheck>()
         val blockers = mutableListOf<String>()
@@ -47,6 +50,29 @@ object RunReadinessEvaluator {
                 "${analysis.subsystemName} subsystem. The file was inspected read-only.",
             state = CheckState.PASS,
         )
+
+        checks += ReadinessCheck(
+            title = "PE image layout",
+            detail = when {
+                loadReport == null -> "No loader report exists for this file. " +
+                    "Re-inspect it to build one."
+                !loadReport.parsed -> "The Rust loader rejected the file: " +
+                    (loadReport.error ?: "unknown error")
+                loadReport.layoutAccepted -> "Layout accepted: ${loadReport.sectionCount} " +
+                    "sections, ${loadReport.relocationCount} base relocations, entry RVA " +
+                    "${hex(loadReport.entryPoint)}. Nothing was mapped and no instruction " +
+                    "was executed."
+                else -> "Layout rejected: ${loadReport.reasons.joinToString(" ")}"
+            },
+            state = when {
+                loadReport == null -> CheckState.UNKNOWN
+                loadReport.parsed && loadReport.layoutAccepted -> CheckState.PASS
+                else -> CheckState.FAIL
+            },
+        )
+        if (loadReport != null && (!loadReport.parsed || !loadReport.layoutAccepted)) {
+            blockers += "The PE image loader did not accept this file's layout."
+        }
 
         val arm64Device = supportedAbis.contains("arm64-v8a")
         checks += ReadinessCheck(
@@ -207,6 +233,8 @@ object RunReadinessEvaluator {
                 "Runtime packages can be imported and verified in the Runtime manager.",
                 "The Rust host probe and plan evaluator ship in this build, but they " +
                     "can only report and refuse; they do not execute.",
+                "The Rust loader validates PE layout and lists the base relocations a " +
+                    "real mapper would apply. It does not map pages or transfer control.",
                 "Phase 4 requires a reproducible Wine/ARM64 build and a successful test " +
                     "on a physical, unrooted device.",
                 "This screen will keep blocking launches until that engine exists.",
@@ -219,4 +247,6 @@ object RunReadinessEvaluator {
         PeMachine.ARM64 -> "Not tested"
         else -> "Known limitation"
     }
+
+    private fun hex(value: Long): String = String.format(Locale.US, "0x%X", value)
 }

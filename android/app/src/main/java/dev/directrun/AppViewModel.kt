@@ -20,6 +20,7 @@ import dev.directrun.core.diagnostics.DiagnosticsBuilder
 import dev.directrun.core.engine.EnginePlan
 import dev.directrun.core.engine.EngineRequest
 import dev.directrun.core.engine.HostProbe
+import dev.directrun.core.engine.LoadReport
 import dev.directrun.core.engine.NativeEngine
 import dev.directrun.core.pe.AnalysisOutcome
 import dev.directrun.core.pe.PeAnalysis
@@ -158,13 +159,14 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             if (!isActive) return@launch
             analyzingName = metadata.name
 
-            val outcome = withContext(Dispatchers.IO) {
+            val inspected = withContext(Dispatchers.IO) {
                 runCatching { openAndAnalyze(resolver, uri) }
                     .getOrElse { error ->
-                        AnalysisOutcome.Failure(error.message ?: "Analysis failed.")
+                        AnalysisOutcome.Failure(error.message ?: "Analysis failed.") to null
                     }
             }
             if (!isActive) return@launch
+            val (outcome, loadReport) = inspected
 
             val view = AnalysisView(
                 id = UUID.randomUUID().toString(),
@@ -172,6 +174,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 sizeBytes = metadata.sizeBytes,
                 analyzedAt = System.currentTimeMillis(),
                 outcome = outcome,
+                loadReport = loadReport,
             )
             currentAnalysis = view
             readiness = null
@@ -252,6 +255,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             installedPackages = installedPackages.map { it.manifest },
             androidSdk = Build.VERSION.SDK_INT,
             enginePlan = plan,
+            loadReport = view.loadReport,
         )
         currentAnalysis = view
         overlay = Overlay.Preflight
@@ -530,10 +534,18 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         )
     }
 
-    private fun openAndAnalyze(resolver: ContentResolver, uri: Uri): AnalysisOutcome {
+    private fun openAndAnalyze(
+        resolver: ContentResolver,
+        uri: Uri,
+    ): Pair<AnalysisOutcome, LoadReport?> {
         val descriptor = resolver.openFileDescriptor(uri, "r")
-            ?: return AnalysisOutcome.Failure("Could not open the selected file.")
-        return descriptor.use { PeAnalyzer.analyze(it.fd) }
+            ?: return AnalysisOutcome.Failure("Could not open the selected file.") to null
+        return descriptor.use {
+            val outcome = PeAnalyzer.analyze(it.fd)
+            // Inspect only a file the parser accepted, while the descriptor is open.
+            val report = if (outcome is AnalysisOutcome.Success) NativeEngine.load(it.fd) else null
+            outcome to report
+        }
     }
 
     private fun readMetadata(resolver: ContentResolver, uri: Uri): FileMetadata {

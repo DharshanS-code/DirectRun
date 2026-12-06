@@ -4,6 +4,7 @@ import com.google.gson.Gson
 import dev.directrun.core.analysis.AnalysisView
 import dev.directrun.core.device.DeviceReport
 import dev.directrun.core.device.StorageSnapshot
+import dev.directrun.core.engine.LoadReport
 import dev.directrun.core.pe.AnalysisOutcome
 import dev.directrun.core.pe.PeAnalysis
 import dev.directrun.core.readiness.ReadinessCheck
@@ -86,6 +87,7 @@ object DiagnosticsBuilder {
             sizeBytes = view.sizeBytes,
             analyzedAt = view.analyzedAt,
             analysis = analysis,
+            loader = view.loadReport,
             failureMessage = (view.outcome as? AnalysisOutcome.Failure)?.message,
             compatibilityLabel = readiness?.compatibilityLabel
                 ?: analysis?.let {
@@ -149,6 +151,7 @@ object DiagnosticsBuilder {
         val sizeBytes: Long,
         val analyzedAt: Long,
         val analysis: PeAnalysis?,
+        val loader: LoadReport?,
         val failureMessage: String?,
         val compatibilityLabel: String?,
         val runHeadline: String?,

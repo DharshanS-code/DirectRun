@@ -1,10 +1,12 @@
 # Rust engine host (Phase 4 groundwork)
 
-The `rust/engine` crate is a host probe and a launch-plan evaluator. It exists
-to make the next phase testable without pretending it is finished.
+The `rust/engine` crate is a host probe, a launch-plan evaluator and a PE image
+inspector. It exists to make the next phase testable without pretending it is
+finished.
 
-**It does not execute anything.** There is no Windows loader, no Wine build, no
-CPU translator and no display bridge in this crate. Every plan it returns has
+**It does not execute anything.** The inspector parses a PE image and validates
+its layout; it never maps a page or transfers control. There is no Wine build,
+no CPU translator and no display bridge in this crate. Every plan it returns has
 `ready: false`.
 
 ## What it does
@@ -18,8 +20,10 @@ CPU translator and no display bridge in this crate. Every plan it returns has
   already ARM64 and a translator is genuinely unnecessary — the API layer stays
   false), runtime package (installed or not), signatures (verified or not),
   physical-device acceptance test (never recorded in this build).
-- Exposes two JNI entry points to Kotlin. Both return JSON or null; neither
-  throws.
+- Inspects a PE image from an open, read-only file descriptor: DOS/COFF/optional
+  headers for PE32 and PE32+, the section table, the base relocation blocks and
+  the import descriptors. The report is described below.
+- Exposes three JNI entry points to Kotlin. All return JSON or null; none throws.
 
 ## Contract
 
@@ -30,6 +34,7 @@ Kotlin: `dev.directrun.core.engine.NativeEngine` in
 | --- | --- |
 | `NativeEngine.nativeProbe()` | `Java_dev_directrun_core_engine_NativeEngine_nativeProbe` |
 | `NativeEngine.nativePlan(json)` | `Java_dev_directrun_core_engine_NativeEngine_nativePlan` |
+| `NativeEngine.nativeLoad(fd)` | `Java_dev_directrun_core_engine_NativeEngine_nativeLoad` |
 
 JSON is camelCase on both sides (`#[serde(rename_all = "camelCase")]`):
 
@@ -58,12 +63,49 @@ If the shared library is missing, `NativeEngine` swallows the load failure and
 returns null. Settings shows "Probe unavailable" and the readiness screen keeps
 every blocker in place. A missing library never turns into a fabricated pass.
 
+## PE image loader groundwork
+
+`loader.rs` reads at most 64 MiB from an open descriptor with `fstat` + `pread`
+(the descriptor offset is untouched), then parses with checked little-endian
+reads only. It refuses more than 96 sections and images above 256 MiB, and it
+validates every section's raw range and file alignment, the image size, the
+entry RVA, each relocation block, the relocation types (ARM64 accepts only
+`ABSOLUTE` and `DIR64`) and each import descriptor's DLL name. A malformed file
+returns `parsed: false` with an error instead of panicking.
+
+```json
+{
+  "parsed": true,
+  "error": null,
+  "machine": "ARM64",
+  "format": "PE32+",
+  "imageBase": 5368709120,
+  "entryPoint": 4096,
+  "imageSize": 8192,
+  "sectionCount": 1,
+  "relocationCount": 1,
+  "importedDllCount": 1,
+  "layoutAccepted": true,
+  "reasons": []
+}
+```
+
+`layoutAccepted` is true only for an ARM64 image whose structure passed every
+check, including a present base relocation directory. It is a structure result,
+never a compatibility claim. x86-64, x86 and unknown machines
+get `layoutAccepted: false` and a reason naming the missing CPU path; every
+other layout defect adds its own reason. The report is stored with the analysis
+and shown on the readiness screen, where the "PE image layout" check and loader
+card repeat that nothing was mapped or executed.
+
 ## Build
 
 CI builds it twice:
 
 1. `rust-engine` job — `cargo test` on the Linux host (probe and evaluator
-   unit tests, including "never ready without a loader").
+   unit tests, including "never ready without a loader", plus loader tests over
+   a synthetic arm64 image, an x86-64 image, a truncated file, an out-of-range
+   section and an unsupported relocation type).
 2. `android` job — installs the `aarch64-linux-android` target and
    `cargo-ndk 3.5.4`, builds `--release`, and writes
    `android/app/src/main/jniLibs/arm64-v8a/libdirectrun_engine.so` before the
@@ -80,6 +122,8 @@ No Gradle build is run in this repository's development terminal; GitHub
 Actions is authoritative.
 
 ## What Phase 4 still needs
+
+The loader groundwork closes none of these gates; it parses and validates only.
 
 1. A reproducible Wine/ARM64 build (or an honest subset) that can be licensed
    and shipped.

@@ -39,10 +39,12 @@ remain later milestones (see `DirectRun_TODO_and_Implementation_Plan_v0.1.txt`).
   states that no process was created. See `docs/runtime-package-format.md` and
   `docs/decisions.md`.
 - **Phase 4 groundwork — Rust engine host** (`rust/engine`, built to
-  `libdirectrun_engine.so`): reads kernel facts through JNI and evaluates a
-  launch plan that always refuses. Settings shows the live host probe; the
-  readiness screen shows the plan, its reasons and its missing steps. It
-  contains no loader and cannot start a process. See `docs/engine-layer.md`.
+  `libdirectrun_engine.so`): reads kernel facts through JNI, evaluates a launch
+  plan that always refuses, and inspects PE layout from the open descriptor
+  (headers, sections, base relocations, imports). The loader report is stored
+  with each analysis and shown on the readiness screen; `layoutAccepted` is a
+  structure result only. It maps no page, contains no API layer and cannot
+  start a process. See `docs/engine-layer.md`.
 - Device capability report from documented Android APIs: ABI, CPU, RAM, OpenGL
   ES version, Vulkan feature flags, storage, thermal status.
 - Diagnostics JSON export that excludes file names and package bytes.
@@ -71,7 +73,7 @@ It opens the readiness checklist instead.
 android/               Gradle project (Gradle 8.9, AGP 8.7.3, Kotlin 2.0.21)
   app/src/main/java/dev/directrun/
     core/pe/           JNI wrapper and result models
-    core/engine/       Rust host JNI wrapper, probe and plan models
+    core/engine/       Rust host JNI wrapper, probe, plan and loader models
     core/analysis/     Persisted inspection reports
     core/device/       Documented-API device report
     core/readiness/    Conservative run preflight
@@ -84,7 +86,7 @@ native/
   pe_parser/           Portable C++17 PE parser + host tests
   jni/                 Android JNI boundary (JSON response)
   CMakeLists.txt       Android shared library and host test targets
-rust/engine/           Host probe and launch-plan evaluator (cdylib + JNI)
+rust/engine/           Host probe, launch-plan evaluator and PE loader inspector (cdylib + JNI)
 .github/workflows/     CI: native tests, Rust engine tests, JVM tests, APK build
 docs/                  Engineering notes, design record, package format
 ```
@@ -100,7 +102,8 @@ request runs:
 
 1. `native-tests` — configures `native/` with CMake, builds the parser tests with
    AddressSanitizer + UBSan, and runs CTest.
-2. `rust-engine` — `cargo test` for the host probe and plan evaluator on Linux.
+2. `rust-engine` — `cargo test` for the host probe, plan evaluator and PE loader
+   inspector on Linux.
 3. `android` — installs Android SDK 35, build-tools 35.0.0, NDK
    27.0.12077973, CMake 3.22.1, Gradle 8.9, cross-builds the Rust engine with
    `cargo-ndk` for `arm64-v8a`, runs `:app:testDebugUnitTest`, builds
@@ -142,6 +145,8 @@ workflow pins the same versions.
 
 - No Windows execution engine, CPU translator, graphics layer, audio, or input
   bridge. Run is blocked by design.
+- The PE loader inspector reads at most 64 MiB and validates structure only; it
+  maps no page, resolves no import and applies no relocation.
 - Static imports only: `LoadLibrary` / `GetProcAddress` dependencies are
   invisible.
 - Cancelling an analysis hides the result; the native read finishes in the
