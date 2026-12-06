@@ -38,10 +38,10 @@ their existing jobs and routing.
   no logos, no benchmark, no fabricated execution result. The app has no network
   permission, so nothing is sent anywhere.
 - **Sweep** · `sloplint` does not parse Kotlin (waived above). GitHub Actions
-  run 47603629830 passed `native-tests`, `rust-engine` (12 tests, including six
-  loader tests) and `android`; the APK artifact contains
-  `libdirectrun_engine.so` with `nativeProbe`, `nativePlan` and `nativeLoad`
-  exported.
+  run 47617224830 passed `native-tests`, `rust-engine` (21 tests, including
+  fifteen loader and mapper tests) and `android`; the APK artifact contains
+  `libdirectrun_engine.so` with `nativeProbe`, `nativePlan`, `nativeLoad` and
+  `nativeDryRun` exported.
 
 ## The Floor, as it applies to a native app
 
