@@ -256,9 +256,9 @@ object RunReadinessEvaluator {
             detail = when {
                 verifiedPackages.isEmpty() -> "No package has been installed yet."
                 allPackagesTrusted -> "Every installed package has a manifest signature " +
-                    "that verifies against a pinned key, and its components passed SHA-256."
-                else -> "At least one installed package is not signed by a pinned key. " +
-                    "Remove and reinstall it from a signed .drp file."
+                    "that verifies against a pinned key."
+                else -> "At least one installed package lacks a signature that verifies " +
+                    "against a pinned key. Remove and reinstall it from a signed .drp file."
             },
             state = when {
                 verifiedPackages.isEmpty() -> CheckState.UNKNOWN

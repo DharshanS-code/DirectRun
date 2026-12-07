@@ -1,11 +1,10 @@
 package dev.directrun.core.runtime
 
-import com.sun.net.httpserver.HttpExchange
-import com.sun.net.httpserver.HttpHandler
-import com.sun.net.httpserver.HttpServer
 import java.io.File
 import java.io.IOException
-import java.net.InetSocketAddress
+import java.io.OutputStream
+import java.net.InetAddress
+import java.net.ServerSocket
 import java.security.MessageDigest
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
@@ -23,11 +22,11 @@ class PackageDownloaderTest {
     @get:Rule
     val folder = TemporaryFolder()
 
-    private val servers = mutableListOf<HttpServer>()
+    private val servers = mutableListOf<TestServer>()
 
     @After
     fun stopServers() {
-        servers.forEach { it.stop(0) }
+        servers.forEach { it.close() }
         servers.clear()
     }
 
@@ -73,7 +72,7 @@ class PackageDownloaderTest {
         part.writeBytes(content.copyOfRange(0, half))
         val rangeSeen = AtomicReference<String?>(null)
         val server = startServer { exchange ->
-            val range = exchange.requestHeaders.getFirst("Range")
+            val range = exchange.header("Range")
             rangeSeen.set(range)
             if (range == "bytes=$half-") {
                 exchange.respond(
@@ -213,37 +212,14 @@ class PackageDownloaderTest {
         assertFalse(destination.exists())
     }
 
-    private fun startServer(handler: (HttpExchange) -> Unit): HttpServer {
-        val server = HttpServer.create(InetSocketAddress(0), 0)
-        server.createContext(
-            "/package",
-            HttpHandler { exchange ->
-                try {
-                    handler(exchange)
-                } catch (_: IOException) {
-                    // A cancelled client may close the connection mid-response.
-                } finally {
-                    exchange.close()
-                }
-            },
-        )
-        server.start()
+    private fun startServer(handler: (TestExchange) -> Unit): TestServer {
+        val server = TestServer(handler)
         servers += server
         return server
     }
 
-    private fun packageUrl(server: HttpServer): String =
-        "http://127.0.0.1:${server.address.port}/package"
-
-    private fun HttpExchange.respond(
-        status: Int,
-        body: ByteArray,
-        headers: Map<String, String> = emptyMap(),
-    ) {
-        headers.forEach { (name, value) -> responseHeaders.set(name, value) }
-        sendResponseHeaders(status, body.size.toLong())
-        responseBody.use { it.write(body) }
-    }
+    private fun packageUrl(server: TestServer): String =
+        "http://127.0.0.1:${server.port}/package"
 
     private fun payload(size: Int): ByteArray =
         ByteArray(size) { (it % 251).toByte() }
@@ -251,4 +227,127 @@ class PackageDownloaderTest {
     private fun sha256(bytes: ByteArray): String =
         MessageDigest.getInstance("SHA-256").digest(bytes)
             .joinToString("") { (it.toInt() and 0xFF).toString(16).padStart(2, '0') }
+
+    /**
+     * A one-request-per-connection HTTP/1.1 stub built on [ServerSocket].
+     *
+     * The Android unit-test classpath ships the `java.*` APIs but not the JDK's
+     * `com.sun.net.httpserver` module, so the test server is hand-rolled. It
+     * parses the request line and headers, then hands the exchange to the test
+     * handler and closes the connection. Response bodies are streamed so a test
+     * can cancel while bytes are still in flight.
+     */
+    private class TestServer(handler: (TestExchange) -> Unit) {
+        // Bind the same IPv4 literal the download URL uses.
+        private val socket = ServerSocket(0, 16, InetAddress.getByName("127.0.0.1"))
+        private val acceptor = Thread {
+            acceptLoop(handler)
+        }.apply {
+            isDaemon = true
+            name = "directrun-test-http"
+            start()
+        }
+
+        val port: Int get() = socket.localPort
+
+        fun close() {
+            runCatching { socket.close() }
+            acceptor.interrupt()
+        }
+
+        private fun acceptLoop(handler: (TestExchange) -> Unit) {
+            while (!socket.isClosed) {
+                val client = try {
+                    socket.accept()
+                } catch (_: IOException) {
+                    return
+                }
+                Thread {
+                    serve(client, handler)
+                }.apply {
+                    isDaemon = true
+                    start()
+                }
+            }
+        }
+
+        private fun serve(client: java.net.Socket, handler: (TestExchange) -> Unit) {
+            client.use {
+                try {
+                    val reader = client.getInputStream().bufferedReader(Charsets.ISO_8859_1)
+                    val requestLine = reader.readLine() ?: return
+                    val parts = requestLine.split(' ')
+                    val headers = mutableMapOf<String, String>()
+                    while (true) {
+                        val line = reader.readLine() ?: break
+                        if (line.isEmpty()) break
+                        val separator = line.indexOf(':')
+                        if (separator > 0) {
+                            headers[line.substring(0, separator).trim().lowercase()] =
+                                line.substring(separator + 1).trim()
+                        }
+                    }
+                    val exchange = TestExchange(
+                        method = parts.getOrElse(0) { "" },
+                        path = parts.getOrElse(1) { "/" },
+                        headers = headers,
+                        output = client.getOutputStream(),
+                    )
+                    handler(exchange)
+                    client.getOutputStream().flush()
+                } catch (_: IOException) {
+                    // A cancelled client may close the connection mid-response.
+                }
+            }
+        }
+    }
+
+    private class TestExchange(
+        val method: String,
+        val path: String,
+        private val headers: Map<String, String>,
+        private val output: OutputStream,
+    ) {
+        fun header(name: String): String? = headers[name.lowercase()]
+
+        fun respond(
+            status: Int,
+            body: ByteArray,
+            extraHeaders: Map<String, String> = emptyMap(),
+        ) {
+            writeHead(status, body.size.toLong(), extraHeaders)
+            output.write(body)
+            output.flush()
+        }
+
+        fun sendResponseHeaders(status: Int, length: Long) {
+            writeHead(status, length, emptyMap())
+            output.flush()
+        }
+
+        val responseBody: OutputStream get() = output
+
+        private fun writeHead(status: Int, length: Long, extraHeaders: Map<String, String>) {
+            val head = buildString {
+                append("HTTP/1.1 ").append(status).append(' ')
+                append(reason(status)).append("\r\n")
+                append("Content-Length: ").append(length).append("\r\n")
+                append("Content-Type: application/octet-stream\r\n")
+                append("Connection: close\r\n")
+                extraHeaders.forEach { (name, value) ->
+                    append(name).append(": ").append(value).append("\r\n")
+                }
+                append("\r\n")
+            }
+            output.write(head.toByteArray(Charsets.ISO_8859_1))
+        }
+
+        private fun reason(status: Int): String = when (status) {
+            200 -> "OK"
+            206 -> "Partial Content"
+            400 -> "Bad Request"
+            404 -> "Not Found"
+            else -> "Response"
+        }
+    }
 }
