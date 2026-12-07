@@ -43,6 +43,20 @@ jobs:
         working-directory: rust/engine
         run: cargo test --verbose
 
+  signer-tests:
+    name: Package signer tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Run signer tests
+        working-directory: tools/drp-sign
+        run: python3 -m unittest -v
+
   android:
     name: Android debug build
     runs-on: ubuntu-latest

@@ -190,8 +190,11 @@ discard an image but never resolve an import or transfer control.
 3. A display, input and audio bridge for GUI applications.
 4. A recorded pass on a physical, unrooted ARM64 device. The evaluator's
    "Device acceptance test" step stays unavailable until such a record exists.
-5. Signature verification for runtime packages, so "signed" is a fact rather
-   than a declaration.
+
+Signature verification for runtime packages is no longer a gate: `v0.3` verifies
+Ed25519 manifest signatures against pinned keys before install, so "signed" is a
+fact rather than a declaration. It does not make a package safe, only
+attributable.
 
 Only then may `ready` become true, and only for a request the host can actually
 serve.

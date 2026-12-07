@@ -35,8 +35,9 @@ their existing jobs and routing.
 - **Material** · Real: the parser's own counts, the Rust loader's layout report,
   the dry-run image report, package bytes, device report values, the Rust host
   probe. Absent by rule: no invented compatibility percentage, no testimonials,
-  no logos, no benchmark, no fabricated execution result. The app has no network
-  permission, so nothing is sent anywhere.
+  no logos, no benchmark, no fabricated execution result. The app holds only the
+  INTERNET permission, used for a user-initiated HTTPS package download; there
+  is no telemetry or background request.
 - **Sweep** · `sloplint` does not parse Kotlin (waived above). GitHub Actions
   run 47617224830 passed `native-tests`, `rust-engine` (21 tests, including
   fifteen loader and mapper tests) and `android`; the APK artifact contains

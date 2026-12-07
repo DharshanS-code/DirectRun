@@ -43,6 +43,7 @@ object RunReadinessEvaluator {
         enginePlan: EnginePlan? = null,
         loadReport: LoadReport? = null,
         imageReport: ImageReport? = null,
+        allPackagesTrusted: Boolean = false,
     ): RunReadiness {
         val checks = mutableListOf<ReadinessCheck>()
         val blockers = mutableListOf<String>()
@@ -252,14 +253,22 @@ object RunReadinessEvaluator {
 
         checks += ReadinessCheck(
             title = "Package authenticity",
-            detail = if (verifiedPackages.isEmpty()) {
-                "No package has been installed yet."
-            } else {
-                "Installed components passed SHA-256 checks. Signature trust is not " +
-                    "implemented, so packages are not authenticated."
+            detail = when {
+                verifiedPackages.isEmpty() -> "No package has been installed yet."
+                allPackagesTrusted -> "Every installed package has a manifest signature " +
+                    "that verifies against a pinned key, and its components passed SHA-256."
+                else -> "At least one installed package is not signed by a pinned key. " +
+                    "Remove and reinstall it from a signed .drp file."
             },
-            state = if (verifiedPackages.isEmpty()) CheckState.UNKNOWN else CheckState.PASS,
+            state = when {
+                verifiedPackages.isEmpty() -> CheckState.UNKNOWN
+                allPackagesTrusted -> CheckState.PASS
+                else -> CheckState.FAIL
+            },
         )
+        if (verifiedPackages.isNotEmpty() && !allPackagesTrusted) {
+            blockers += "Installed runtime packages are not all trusted."
+        }
 
         val compatibility = when (analysis.machine) {
             PeMachine.I386, PeMachine.AMD64 -> "Known limitation"

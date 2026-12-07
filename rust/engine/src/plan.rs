@@ -70,7 +70,7 @@ pub fn evaluate(request: &EngineRequest) -> EnginePlan {
     }
     if !request.signed_package {
         reasons.push(
-            "Installed packages have no verified signature, so their origin is unknown."
+            "No installed package has a signature verified against a pinned key."
                 .to_string(),
         );
     }
@@ -125,7 +125,7 @@ pub fn evaluate(request: &EngineRequest) -> EnginePlan {
         ),
         step(
             "Package signatures",
-            "SHA-256 integrity is checked; signatures are not verified.",
+            "Manifest signatures are Ed25519 and are verified against pinned keys.",
             request.signed_package,
         ),
         step(

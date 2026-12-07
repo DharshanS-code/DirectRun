@@ -4,17 +4,18 @@ DirectRun is an Android application intended to run compatible Windows
 applications locally on ARM64 Android devices, without root, cloud execution, or
 a full Windows virtual machine.
 
-**Current milestone: v0.2 — executable analyzer, runtime package manager, and
+**Current milestone: v0.3 — executable analyzer, signed runtime packages, and
 run-readiness preflight.** This is still not a Windows runtime. DirectRun does
 not execute imported files and never reports an execution result that did not
 happen. Wine, CPU translation, graphics translation, and application windows
 remain later milestones (see `DirectRun_TODO_and_Implementation_Plan_v0.1.txt`).
 
-## What v0.2 does
+## What v0.3 does
 
 - Normal Android app (Kotlin, Jetpack Compose), minSdk 26, ARM64 only.
 - Imports an `.exe` through the Storage Access Framework. No broad storage
-  permission, no root, no network permission, no runtime network dependency.
+  permission, no root. Network access is limited to explicit HTTPS package
+  downloads.
 - Native C++ PE parser behind JNI:
   - DOS/PE signature validation, strict bounds checks.
   - PE32 / PE32+ detection.
@@ -32,7 +33,13 @@ remain later milestones (see `DirectRun_TODO_and_Implementation_Plan_v0.1.txt`).
   - SHA-256 and exact-size verification per component.
   - Staging directory plus atomic rename into app-private storage.
   - Active/previous pointers, rollback, integrity re-check, and cleanup.
-  - Signature blocks are parsed and reported as **declared, not verified**.
+  - Ed25519 signatures verified against public keys pinned in the build.
+    Installation requires a signature that verifies; "declared but unverified"
+    is never treated as trust.
+  - Declared dependencies with optional minimum versions, resolved against
+    installed packages before install.
+  - HTTPS-only download with `.part` resume, cancellation, and a size cap.
+    See `docs/signature-scheme.md` and `tools/drp-sign/`.
 - **Run EXE** entry point that opens a conservative readiness preflight. It
   lists real blockers (no Wine API layer, no CPU translator, no display or
   console bridge) and keeps the Start button disabled. The screen explicitly
@@ -76,11 +83,13 @@ It opens the readiness checklist instead.
 android/               Gradle project (Gradle 8.9, AGP 8.7.3, Kotlin 2.0.21)
   app/src/main/java/dev/directrun/
     core/pe/           JNI wrapper and result models
+    core/crypto/       Ed25519 verification (RFC 8032)
     core/engine/       Rust host JNI wrapper, probe, plan and loader models
     core/analysis/     Persisted inspection reports
     core/device/       Documented-API device report
     core/readiness/    Conservative run preflight
-    core/runtime/      .drp manifest, verifier, and package store
+    core/runtime/      .drp manifest, signature verifier, dependencies,
+                       package store and HTTPS downloader
     core/diagnostics/  Diagnostics and analysis JSON export
     core/util/         Formatting helpers
     ui/                Compose screens and shared components
@@ -90,7 +99,8 @@ native/
   jni/                 Android JNI boundary (JSON response)
   CMakeLists.txt       Android shared library and host test targets
 rust/engine/           Host probe, launch-plan evaluator, PE inspector and dry-run mapper (cdylib + JNI)
-.github/workflows/     CI: native tests, Rust engine tests, JVM tests, APK build
+tools/drp-sign/        Offline Ed25519 manifest signer and its tests
+.github/workflows/     CI: native tests, Rust engine tests, signer tests, JVM tests, APK build
 docs/                  Engineering notes, design record, package format
 ```
 
@@ -107,7 +117,9 @@ request runs:
    AddressSanitizer + UBSan, and runs CTest.
 2. `rust-engine` — `cargo test` for the host probe, plan evaluator, PE loader
    inspector and dry-run mapper on Linux.
-3. `android` — installs Android SDK 35, build-tools 35.0.0, NDK
+3. `signer-tests` — runs the `tools/drp-sign` unit tests, including the RFC 8032
+   vectors and the committed cross-language signature fixture.
+4. `android` — installs Android SDK 35, build-tools 35.0.0, NDK
    27.0.12077973, CMake 3.22.1, Gradle 8.9, cross-builds the Rust engine with
    `cargo-ndk` for `arm64-v8a`, runs `:app:testDebugUnitTest`, builds
    `:app:assembleDebug`, and uploads `app-debug.apk` as an artifact. Unit-test
@@ -127,7 +139,7 @@ use an installed Gradle 8.9
 (`cd android && gradle :app:testDebugUnitTest :app:assembleDebug`). The CI
 workflow pins the same versions.
 
-## Security properties of v0.2
+## Security properties of v0.3
 
 - Imported executables and packages are untrusted input. The PE parser only
   reads bytes. The dry-run mapper copies a bounded image into anonymous
@@ -141,11 +153,17 @@ workflow pins the same versions.
   directory.
 - Component files are streamed into place and checked against both declared
   size and SHA-256. A failed check aborts installation and removes staging.
+- A package installs only when its Ed25519 signature verifies against a public
+  key pinned in the build. A signature block by itself is never trusted, and
+  release builds reject packages signed only with the published development key.
+- Downloaded packages must come over HTTPS (redirects are re-checked), and an
+  interrupted download resumes from a `.part` file rather than silently
+  restarting or accepting a truncated file.
 - Installed packages live under app-private `files/`, never on shared storage.
-- No permissions are requested. The app manifest contains no
-  `android.permission.*` entries.
+- The only permission is `INTERNET`, used for explicit package downloads. There
+  is no background network activity.
 - The analyzer and package manager are not sandboxes and do not make a malicious
-  file safe; they report metadata and integrity only.
+  file safe; they report metadata, integrity, and authenticity of the manifest.
 
 ## Known limitations
 

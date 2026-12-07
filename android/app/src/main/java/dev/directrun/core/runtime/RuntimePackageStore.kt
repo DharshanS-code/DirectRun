@@ -4,6 +4,7 @@ import android.content.Context
 import android.os.Build
 import android.os.StatFs
 import com.google.gson.Gson
+import dev.directrun.BuildConfig
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
@@ -16,22 +17,29 @@ data class InstalledRuntimePackage(
     val sourceName: String,
     val active: Boolean,
     val previous: Boolean,
+    val signature: SignatureVerification,
 )
 
 data class RuntimeInstallReport(
     val manifest: RuntimeManifest,
     val warnings: List<String>,
     val signatureStatus: String,
+    val signature: SignatureVerification,
 )
 
 class RuntimeInstallException(message: String) : IOException(message)
 
 /**
  * Manages verified runtime packages in app-private storage. A package is
- * installed atomically and never executed. Signature blocks are recorded but
- * not treated as trusted in this milestone.
+ * installed atomically and never executed. A package is installed only when
+ * its manifest signature verifies against a pinned trust anchor and its
+ * required dependencies are already installed.
  */
-class RuntimePackageStore(private val context: Context) {
+class RuntimePackageStore(
+    private val context: Context,
+    private val anchors: List<TrustAnchor> =
+        DirectRunTrustAnchors.forBuild(BuildConfig.DEBUG),
+) {
     private val gson = Gson()
     private val packagesRoot = File(context.filesDir, "runtime/packages")
     private val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -53,6 +61,7 @@ class RuntimePackageStore(private val context: Context) {
                     sourceName = metadata.sourceName,
                     active = pointer?.active == manifest.version,
                     previous = pointer?.previous == manifest.version,
+                    signature = RuntimeSignatureVerifier.verify(manifest, anchors),
                 )
             }
         }
@@ -64,6 +73,17 @@ class RuntimePackageStore(private val context: Context) {
 
     fun install(archive: File, sourceName: String): RuntimeInstallReport {
         val manifest = RuntimePackageArchive.readManifest(archive)
+
+        // Trust comes only from a pinned anchor. A declared signature is not
+        // evidence; there is no install path for unsigned or invalid packages.
+        val signature = RuntimeSignatureVerifier.verify(manifest, anchors)
+        if (!signature.isTrusted) {
+            throw RuntimeInstallException(
+                "Package signature is not trusted: ${signature.detail} " +
+                    "DirectRun installs only packages signed by a pinned key."
+            )
+        }
+
         if (manifest.minAndroidSdk > Build.VERSION.SDK_INT) {
             throw RuntimeInstallException(
                 "Package requires Android API ${manifest.minAndroidSdk}; this device runs " +
@@ -73,6 +93,18 @@ class RuntimePackageStore(private val context: Context) {
         if (manifest.abi !in Build.SUPPORTED_ABIS) {
             throw RuntimeInstallException(
                 "Package targets ${manifest.abi}, which this device does not support."
+            )
+        }
+
+        val resolution = RuntimeDependencyResolver.resolve(
+            packageId = manifest.id,
+            dependencies = manifest.dependencies,
+            installed = installedVersions(),
+        )
+        if (!resolution.satisfied) {
+            throw RuntimeInstallException(
+                "Package dependencies are not satisfied: " +
+                    resolution.blockers.joinToString(" ")
             )
         }
 
@@ -120,16 +152,32 @@ class RuntimePackageStore(private val context: Context) {
         updatePointersForInstall(manifest)
         return RuntimeInstallReport(
             manifest = manifest,
-            warnings = buildWarnings(manifest),
-            signatureStatus = signatureStatus(manifest),
+            warnings = buildWarnings(manifest, resolution),
+            signatureStatus = signature.describe(),
+            signature = signature,
         )
     }
 
-    fun verify(packageToVerify: InstalledRuntimePackage): List<String> =
-        RuntimePackageArchive.verifyInstalled(
+    fun verify(packageToVerify: InstalledRuntimePackage): List<String> {
+        val problems = RuntimePackageArchive.verifyInstalled(
             packageToVerify.directory,
             packageToVerify.manifest,
-        )
+        ).toMutableList()
+
+        val onDisk = readInstalledManifest(packageToVerify.directory)
+        if (onDisk == null) {
+            problems += "manifest.json is missing or no longer valid."
+        } else {
+            if (onDisk != packageToVerify.manifest) {
+                problems += "manifest.json changed since the package was listed."
+            }
+            val signature = RuntimeSignatureVerifier.verify(onDisk, anchors)
+            if (!signature.isTrusted) {
+                problems += "Signature is not trusted: ${signature.detail}"
+            }
+        }
+        return problems
+    }
 
     fun remove(packageToRemove: InstalledRuntimePackage) {
         val target = safePackageDirectory(packageToRemove.directory)
@@ -186,14 +234,12 @@ class RuntimePackageStore(private val context: Context) {
         saveBook(PointerBook(book))
     }
 
-    private fun buildWarnings(manifest: RuntimeManifest): List<String> {
+    private fun buildWarnings(
+        manifest: RuntimeManifest,
+        resolution: DependencyResolution,
+    ): List<String> {
         val warnings = mutableListOf<String>()
-        if (manifest.signature == null) {
-            warnings += "Package is unsigned."
-        } else {
-            warnings += "A signature block is present, but DirectRun does not verify " +
-                "signatures yet. Do not treat this package as trusted."
-        }
+        warnings += resolution.warnings
         if (manifest.components.isEmpty()) {
             warnings += "Package declares no component files."
         }
@@ -206,8 +252,11 @@ class RuntimePackageStore(private val context: Context) {
         return warnings
     }
 
-    private fun signatureStatus(manifest: RuntimeManifest): String =
-        if (manifest.signature == null) "Unsigned" else "Signature declared, not verified"
+    private fun installedVersions(): Map<String, List<String>> =
+        installedPackages().groupBy(
+            keySelector = { it.manifest.id },
+            valueTransform = { it.manifest.version },
+        )
 
     private fun readInstalledManifest(directory: File): RuntimeManifest? {
         val file = File(directory, RuntimePackageArchive.MANIFEST_ENTRY)

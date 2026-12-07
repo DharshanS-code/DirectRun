@@ -1,10 +1,11 @@
 # `.drp` runtime package format (schema v1)
 
 A `.drp` file is a ZIP archive with a top-level `manifest.json` and exactly the
-component files the manifest declares. DirectRun currently imports packages
-through the Android Storage Access Framework; there is no downloader.
+component files the manifest declares. DirectRun imports packages through the
+Android Storage Access Framework or downloads them over HTTPS. Every installed
+package must carry an Ed25519 signature that verifies against a pinned key.
 
-This document describes what the app enforces in v0.2. It does **not** claim
+This document describes what the app enforces in v0.3. It does **not** claim
 that installing a package makes Windows software run.
 
 ## Manifest schema
@@ -28,10 +29,17 @@ that installing a package makes Windows software run.
   ],
   "publisher": "Optional, self-declared",
   "notes": "Optional free text",
+  "dependencies": [
+    {
+      "id": "example.layer.core",
+      "minVersion": "1.0.0",
+      "optional": false
+    }
+  ],
   "signature": {
     "algorithm": "ed25519",
-    "keyId": "optional-key-id",
-    "value": "base64 or other opaque encoding"
+    "keyId": "directrun-release-2026-12",
+    "value": "standard Base64 of a 64-byte signature"
   }
 }
 ```
@@ -54,7 +62,11 @@ that installing a package makes Windows software run.
 | `components[].sha256` | Exactly 64 hex characters; stored lowercase. |
 | `publisher` | Optional, at most 120 printable characters. |
 | `notes` | Optional, at most 2000 characters; newlines allowed. |
-| `signature` | Optional. `algorithm` 1–32 chars, `value` non-empty up to 4096 chars, `keyId` up to 64 chars. |
+| `dependencies` | At most 32 entries; no self-dependency, no duplicate `id`. |
+| `dependencies[].id` | Same rules as package `id`; must name an installed package. |
+| `dependencies[].minVersion` | Optional; same character rules as `version`. Required dependencies must be installed at a version at least this high. |
+| `dependencies[].optional` | Defaults to `false`. A missing optional dependency produces a warning, not a failure. |
+| `signature` | **Required for installation.** `algorithm` must be `ed25519`, `value` must be standard Base64 of exactly 64 bytes, `keyId` must name a pinned anchor. |
 
 Component paths must be unique ignoring case. The manifest itself may be at most
 512 KiB.
@@ -62,26 +74,32 @@ Component paths must be unique ignoring case. The manifest itself may be at most
 ## Verification and installation sequence
 
 1. Copy the user-selected file into app cache (bounded by the package size limit
-   plus 512 MiB of ZIP overhead, and by available storage).
+   plus 512 MiB of ZIP overhead, and by available storage). Downloads go to the
+   same cache with a sibling `.part` file.
 2. Open the ZIP and read `manifest.json` alone. Validate it with the rules above.
-3. Check `minAndroidSdk` against the device and `abi` against
+3. Verify the manifest signature against the pinned anchors (see
+   `docs/signature-scheme.md`). An unsigned, unknown-key, malformed or invalid
+   signature stops installation here.
+4. Check `minAndroidSdk` against the device and `abi` against
    `Build.SUPPORTED_ABIS`.
-4. Check free space for the declared expanded size plus a 64 MiB margin.
-5. Extract into `files/runtime/packages/.staging-<uuid>`:
+5. Resolve `dependencies` against installed packages. A missing required
+   dependency, or one below `minVersion`, stops installation.
+6. Check free space for the declared expanded size plus a 64 MiB margin.
+7. Extract into `files/runtime/packages/.staging-<uuid>`:
    - Skip directory entries.
    - Reject more than 600 file entries.
    - Reject duplicate `manifest.json`.
-   - Re-read the embedded manifest and confirm its `id` and `version` match the
-     manifest already validated.
+   - Re-read the embedded manifest and require it to equal the signature-verified
+     manifest exactly.
    - Reject any member not declared in the manifest.
    - Re-validate each path and canonical containment inside staging.
    - Reject a ZIP entry whose compressed metadata claims a different size.
    - Stream each file, aborting if it exceeds the declared size, and compare
      written size and SHA-256 with the declaration.
    - Reject the package if any declared component was never seen.
-6. Write `install.json` with install time and source display name.
-7. `renameTo()` the staging directory to `files/runtime/packages/<id>/<version>`.
-8. Update the active/previous pointer book in app-private preferences.
+8. Write `install.json` with install time and source display name.
+9. `renameTo()` the staging directory to `files/runtime/packages/<id>/<version>`.
+10. Update the active/previous pointer book in app-private preferences.
 
 Failures delete staging and surface a message. There is no fallback path that
 installs partially verified content.
@@ -91,28 +109,35 @@ supplied by the package.
 
 ## Verification of an installed package
 
-`Verify` re-hashes every declared component, checks sizes, and confirms
-`manifest.json` is present. Missing or modified files are reported per path.
-This detects accidental corruption and tampering relative to the stored
-manifest, but says nothing about who authored the manifest.
+`Verify` re-hashes every declared component, checks sizes, confirms
+`manifest.json` is present and unchanged since listing, and re-verifies its
+signature against the pinned anchors. Missing or modified files, a changed
+manifest, or a signature that no longer verifies are reported.
 
-## Signatures and trust (design, not implemented)
+## Signatures and trust
 
-The v1 schema reserves a signature block so packages can be signed from the
-start without a format change. v0.2 does **not** verify signatures and does not
-ship a public key. The UI and exports label every package as either unsigned or
-signature-declared-but-not-verified.
+Signatures are implemented. `RuntimePackageStore` verifies the manifest before
+extraction and installs nothing unless the signature verifies under a pinned
+key. The canonical payload, anchor policy and failure states are defined in
+`docs/signature-scheme.md`; the offline signer lives in `tools/drp-sign/`.
 
-A future verification design must define:
+SHA-256 remains an integrity check inside the authenticated manifest. Integrity
+is not authenticity: only the pinned signature establishes who authored it.
 
-- Canonical serialization of the manifest with the signature block excluded.
-- Key distribution, rotation, and revocation.
-- What a signature asserts (publisher identity, not safety).
-- Failure behavior: an invalid signature must reject installation, not silently
-  downgrade to "unverified".
+## Downloading packages
 
-Until all of that exists and is tested, DirectRun treats SHA-256 as an integrity
-check only. Integrity is not authenticity.
+- Downloads must use HTTPS. Redirects are followed only if the final URL is
+  still HTTPS, and URLs containing user information are rejected.
+- A sibling `<name>.part` file enables an HTTP `Range` resume. A `206` response
+  is appended after `Content-Range` validation; a `200` restarts from zero.
+- Cancellation leaves the `.part` file so a later attempt can resume.
+- At most 2 GiB + 512 MiB is accepted, checked from `Content-Length` and from
+  the number of bytes actually streamed.
+- An optional expected SHA-256 is checked while streaming; a mismatch deletes
+  the part file.
+
+The cache path is `cache/package-downloads/`, named by a hash of the URL.
+Clearing the cache discards partial downloads.
 
 ## Rollback and removal
 

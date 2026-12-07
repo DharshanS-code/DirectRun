@@ -183,11 +183,12 @@ fun SettingsScreen(
         item {
             SectionCard(
                 title = "Data and privacy",
-                subtitle = "No network permission and no telemetry.",
+                subtitle = "No telemetry; network access is limited to package downloads.",
             ) {
                 NoteLines(
                     listOf(
-                        "The app manifest requests no internet permission.",
+                        "The only permission is INTERNET, used when you start an HTTPS package download.",
+                        "No background requests, accounts, or remote logging.",
                         "Selected executables are opened read-only and never copied into history.",
                         "Analysis history stores parsed metadata only.",
                         "Diagnostics exclude file names and package contents.",

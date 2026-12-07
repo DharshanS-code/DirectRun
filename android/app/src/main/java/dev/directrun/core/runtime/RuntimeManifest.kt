@@ -27,6 +27,7 @@ data class RuntimeManifest(
     val publisher: String?,
     val notes: String?,
     val signature: RuntimeSignature?,
+    val dependencies: List<RuntimeDependency> = emptyList(),
 ) {
     val totalBytes: Long get() = components.sumOf { it.sizeBytes }
 }
@@ -183,6 +184,40 @@ object RuntimeManifestParser {
             RuntimeSignature(algorithm = algorithm, keyId = keyId, value = value)
         }
 
+        val dependencies = mutableListOf<RuntimeDependency>()
+        val dependencyDtos = dto.dependencies.orEmpty()
+        if (dependencyDtos.size > RuntimeDependencyResolver.MAX_DEPENDENCIES) {
+            return ManifestResult.Invalid(
+                "A package may declare at most ${RuntimeDependencyResolver.MAX_DEPENDENCIES} dependencies."
+            )
+        }
+        val seenDependencies = mutableSetOf<String>()
+        for ((index, dependency) in dependencyDtos.withIndex()) {
+            val dependencyId = dependency.id?.trim().orEmpty()
+            if (!idPattern.matches(dependencyId)) {
+                return ManifestResult.Invalid(
+                    "Dependency ${index + 1} has an invalid package id."
+                )
+            }
+            if (dependencyId == id) {
+                return ManifestResult.Invalid("A package cannot depend on itself.")
+            }
+            if (!seenDependencies.add(dependencyId)) {
+                return ManifestResult.Invalid("Duplicate dependency: $dependencyId")
+            }
+            val minVersion = dependency.minVersion?.trim()?.takeIf { it.isNotEmpty() }
+            if (minVersion != null && !versionPattern.matches(minVersion)) {
+                return ManifestResult.Invalid(
+                    "Dependency $dependencyId has an invalid minimum version."
+                )
+            }
+            dependencies += RuntimeDependency(
+                id = dependencyId,
+                minVersion = minVersion,
+                optional = dependency.optional ?: false,
+            )
+        }
+
         return ManifestResult.Valid(
             RuntimeManifest(
                 schema = schema,
@@ -197,6 +232,7 @@ object RuntimeManifestParser {
                 publisher = publisher,
                 notes = notes,
                 signature = signature,
+                dependencies = dependencies,
             )
         )
     }
@@ -234,6 +270,13 @@ object RuntimeManifestParser {
         val publisher: String? = null,
         val notes: String? = null,
         val signature: SignatureDto? = null,
+        val dependencies: List<DependencyDto>? = null,
+    )
+
+    private data class DependencyDto(
+        val id: String? = null,
+        val minVersion: String? = null,
+        val optional: Boolean? = null,
     )
 
     private data class ComponentDto(

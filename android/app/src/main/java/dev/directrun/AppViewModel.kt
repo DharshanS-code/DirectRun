@@ -28,7 +28,9 @@ import dev.directrun.core.pe.PeAnalysis
 import dev.directrun.core.pe.PeAnalyzer
 import dev.directrun.core.readiness.RunReadiness
 import dev.directrun.core.readiness.RunReadinessEvaluator
+import dev.directrun.core.runtime.DownloadException
 import dev.directrun.core.runtime.InstalledRuntimePackage
+import dev.directrun.core.runtime.PackageDownloader
 import dev.directrun.core.runtime.RuntimeInstallException
 import dev.directrun.core.runtime.RuntimeManifestParser
 import dev.directrun.core.runtime.RuntimePackageStore
@@ -36,12 +38,14 @@ import dev.directrun.core.util.safeExportName
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
+import java.security.MessageDigest
 import java.util.UUID
 
 enum class Tab { HOME, LIBRARY, RUNTIME, SETTINGS }
@@ -58,6 +62,8 @@ data class Busy(val label: String)
 data class UiMessage(val id: Long, val text: String, val isError: Boolean)
 
 data class PackageNotice(val title: String, val details: List<String>, val isError: Boolean)
+
+data class DownloadState(val bytesWritten: Long, val totalBytes: Long?)
 
 data class ExportRequest(
     val id: Long,
@@ -100,10 +106,14 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         private set
     var packageNotice by mutableStateOf<PackageNotice?>(null)
         private set
+    var downloadProgress by mutableStateOf<DownloadState?>(null)
+        private set
     var exportRequest by mutableStateOf<ExportRequest?>(null)
         private set
 
     private var analysisJob: Job? = null
+    private var downloadJob: Job? = null
+    private var downloader: PackageDownloader? = null
     private var nextEventId = 0L
 
     init {
@@ -252,7 +262,9 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 deviceAbi = abis.firstOrNull() ?: "unknown",
                 androidSdk = Build.VERSION.SDK_INT,
                 installedEngine = enginePackage?.manifest?.engine,
-                signedPackage = false,
+                signedPackage = installedPackages.any {
+                    it.signature.isTrusted && it.manifest.engine != "custom"
+                },
             )
         )
         enginePlan = plan
@@ -264,6 +276,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             enginePlan = plan,
             loadReport = view.loadReport,
             imageReport = view.imageReport,
+            allPackagesTrusted = installedPackages.isNotEmpty() &&
+                installedPackages.all { it.signature.isTrusted },
         )
         currentAnalysis = view
         overlay = Overlay.Preflight
@@ -314,6 +328,105 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun cancelDownload() {
+        downloader?.cancel()
+        downloadJob?.cancel()
+        downloadJob = null
+        downloader = null
+        downloadProgress = null
+        busy = null
+        notify("Download cancelled. A partial file is kept in cache for a later resume.", false)
+    }
+
+    fun downloadAndInstall(url: String) {
+        if (busy != null || downloadJob?.isActive == true) return
+        val trimmed = url.trim()
+        if (trimmed.isEmpty()) {
+            notify("Enter an HTTPS package URL first.", true)
+            return
+        }
+        downloadJob = viewModelScope.launch {
+            val target = File(
+                File(getApplication<Application>().cacheDir, "package-downloads"),
+                "download-${shortHash(trimmed)}.drp",
+            )
+            var installed = false
+            var cancelled = false
+            val activeDownloader = PackageDownloader()
+            downloader = activeDownloader
+            try {
+                busy = Busy("Downloading package")
+                downloadProgress = DownloadState(0, null)
+                if (!target.parentFile.isDirectory && !target.parentFile.mkdirs()) {
+                    throw IOException("Could not create a temporary download directory.")
+                }
+                var lastReported = 0L
+                val result = withContext(Dispatchers.IO) {
+                    activeDownloader.download(
+                        urlText = trimmed,
+                        destination = target,
+                        onProgress = { progress ->
+                            if (progress.bytesWritten - lastReported >= 256 * 1024 ||
+                                progress.bytesWritten == progress.totalBytes
+                            ) {
+                                lastReported = progress.bytesWritten
+                                viewModelScope.launch(Dispatchers.Main) {
+                                    downloadProgress = DownloadState(
+                                        progress.bytesWritten,
+                                        progress.totalBytes,
+                                    )
+                                }
+                            }
+                        },
+                    )
+                }
+                busy = Busy("Verifying package")
+                val report = withContext(Dispatchers.IO) {
+                    packageStore.install(result.file, trimmed)
+                }
+                installed = true
+                reloadRuntime()
+                packageNotice = PackageNotice(
+                    title = "Installed ${report.manifest.id} ${report.manifest.version}",
+                    details = listOf(
+                        "${report.manifest.name} for ${report.manifest.architecture}.",
+                        "Downloaded ${result.bytes} byte(s)" +
+                            if (result.resumedFrom > 0) " after resuming at ${result.resumedFrom}." else ".",
+                        "Signature: ${report.signatureStatus}.",
+                    ) + report.warnings,
+                    isError = false,
+                )
+            } catch (error: CancellationException) {
+                cancelled = true
+                throw error
+            } catch (error: Exception) {
+                if (error is DownloadException && error.message?.startsWith("Download cancelled") == true) {
+                    cancelled = true
+                } else {
+                    packageNotice = PackageNotice(
+                        title = "Package not installed",
+                        details = listOf(
+                            error.message ?: "The package could not be installed."
+                        ),
+                        isError = true,
+                    )
+                }
+            } finally {
+                if (installed || !cancelled) {
+                    withContext(NonCancellable + Dispatchers.IO) {
+                        target.delete()
+                        File(target.parentFile, target.name + ".part").delete()
+                    }
+                }
+                downloader = null
+                downloadJob = null
+                downloadProgress = null
+                busy = null
+                refreshStorage()
+            }
+        }
+    }
+
     fun verifyPackage(packageToVerify: InstalledRuntimePackage) {
         if (busy != null) return
         viewModelScope.launch {
@@ -322,12 +435,12 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 val problems = withContext(Dispatchers.IO) { packageStore.verify(packageToVerify) }
                 packageNotice = if (problems.isEmpty()) {
                     PackageNotice(
-                        title = "Files match the manifest",
+                        title = "Files and signature verified",
                         details = listOf(
                             "${packageToVerify.manifest.id} ${packageToVerify.manifest.version}",
                             "${packageToVerify.manifest.components.size} component file(s) " +
                                 "passed the declared size and SHA-256 checks.",
-                            "Integrity is not authenticity. Signatures are still not verified.",
+                            "The manifest signature verifies against a pinned trust anchor.",
                         ),
                         isError = false,
                     )
@@ -519,6 +632,13 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     private fun notify(text: String, isError: Boolean) {
         message = UiMessage(++nextEventId, text, isError)
     }
+
+    /** Stable per-URL cache name so a cancelled download can resume. */
+    private fun shortHash(value: String): String =
+        MessageDigest.getInstance("SHA-256")
+            .digest(value.toByteArray(Charsets.UTF_8))
+            .take(8)
+            .joinToString("") { (it.toInt() and 0xFF).toString(16).padStart(2, '0') }
 
     private suspend fun reloadRuntime() {
         val packages = withContext(Dispatchers.IO) { packageStore.installedPackages() }

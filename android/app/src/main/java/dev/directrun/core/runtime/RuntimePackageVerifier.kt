@@ -65,7 +65,7 @@ object RuntimePackageArchive {
                             "Embedded manifest is invalid: ${result.message}"
                         )
                     }
-                    if (embedded.id != manifest.id || embedded.version != manifest.version) {
+                    if (embedded != manifest) {
                         throw VerificationException("Manifest changed while the package was read.")
                     }
                     writeSafely(File(root, MANIFEST_ENTRY), bytes)

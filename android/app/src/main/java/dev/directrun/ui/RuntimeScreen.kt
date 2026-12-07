@@ -24,6 +24,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -104,15 +105,16 @@ fun RuntimeScreen(
                 )
                 Spacer(Modifier.height(12.dp))
                 Text(
-                    "Installation checks the manifest, file list, paths and hashes. " +
-                        "It does not provide the Windows API layer that execution requires.",
+                    "Installation verifies the manifest signature against a pinned key, " +
+                        "then checks the file list, paths and hashes. It does not provide " +
+                        "the Windows API layer that execution requires.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = Dusk.Ink2,
                 )
                 Spacer(Modifier.height(14.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                     StatusWord("SHA-256 verified", Tone.POSITIVE)
-                    StatusWord("Signatures unverified", Tone.WARNING)
+                    StatusWord("Signed packages only", Tone.POSITIVE)
                 }
                 Spacer(Modifier.height(18.dp))
                 Button(
@@ -127,6 +129,48 @@ fun RuntimeScreen(
                     )
                     Spacer(Modifier.width(8.dp))
                     Text("Import .drp package")
+                }
+            }
+        }
+
+        item {
+            var downloadUrl by remember { mutableStateOf("") }
+            SectionCard(
+                title = "Download a signed package",
+                subtitle = "HTTPS only. An interrupted download resumes from its .part file.",
+            ) {
+                OutlinedTextField(
+                    value = downloadUrl,
+                    onValueChange = { downloadUrl = it },
+                    label = { Text("Package URL") },
+                    singleLine = true,
+                    enabled = viewModel.busy == null,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Spacer(Modifier.height(10.dp))
+                val progress = viewModel.downloadProgress
+                if (progress != null) {
+                    Text(
+                        progress.totalBytes?.let {
+                            "Downloaded ${formatBytes(progress.bytesWritten)} of " +
+                                formatBytes(it)
+                        } ?: "Downloaded ${formatBytes(progress.bytesWritten)}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Dusk.Ink2,
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    Button(
+                        onClick = viewModel::cancelDownload,
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = MaterialTheme.shapes.small,
+                    ) { Text("Cancel download") }
+                } else {
+                    Button(
+                        onClick = { viewModel.downloadAndInstall(downloadUrl) },
+                        enabled = downloadUrl.isNotBlank() && viewModel.busy == null,
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = MaterialTheme.shapes.small,
+                    ) { Text("Download and install") }
                 }
             }
         }
@@ -168,9 +212,9 @@ fun RuntimeScreen(
         item {
             InfoBanner(
                 title = "No execution engine",
-                message = "DirectRun 0.2 can store verified runtime files, but this build " +
-                    "does not map Windows system calls, translate x86 code, or create a " +
-                    "Windows window. Activating a package changes a pointer only.",
+                message = "DirectRun 0.3 can store signed, verified runtime files, but this " +
+                    "build does not map Windows system calls, translate x86 code, or create " +
+                    "a Windows window. Activating a package changes a pointer only.",
                 tone = Tone.DANGER,
             )
         }
@@ -209,7 +253,8 @@ fun RuntimeScreen(
                     "Every component declares a byte size and SHA-256 digest.",
                     "Undeclared files, unsafe paths and size mismatches are rejected.",
                     "Installation is staged and renamed into place, with previous-version tracking.",
-                    "A signature block may be present, but DirectRun does not verify it yet.",
+                    "The manifest carries an Ed25519 signature; only packages signed by a " +
+                        "pinned key are installed.",
                 ).forEachIndexed { index, line ->
                     Row(
                         verticalAlignment = Alignment.Top,
@@ -276,10 +321,10 @@ private fun PackageCard(
             )
         }
         Spacer(Modifier.height(8.dp))
-        if (manifest.signature == null) {
-            StatusWord("Unsigned", Tone.WARNING)
+        if (pkg.signature.isTrusted) {
+            StatusWord("Signed: ${pkg.signature.keyId}", Tone.POSITIVE)
         } else {
-            StatusWord("Signature unverified", Tone.WARNING)
+            StatusWord("Untrusted: ${pkg.signature.describe()}", Tone.DANGER)
         }
         Spacer(Modifier.height(12.dp))
         LedgerRow("ABI", manifest.abi, mono = true)

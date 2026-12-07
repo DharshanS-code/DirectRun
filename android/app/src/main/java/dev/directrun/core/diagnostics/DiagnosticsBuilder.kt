@@ -56,11 +56,8 @@ object DiagnosticsBuilder {
                     componentCount = pkg.manifest.components.size,
                     totalBytes = pkg.manifest.totalBytes,
                     active = pkg.active,
-                    signatureStatus = if (pkg.manifest.signature == null) {
-                        "unsigned"
-                    } else {
-                        "declared-not-verified"
-                    },
+                    signatureStatus = pkg.signature.trust.name.lowercase(),
+                    signatureKeyId = pkg.signature.keyId,
                 )
             },
             storage = storage?.let {
@@ -138,6 +135,7 @@ object DiagnosticsBuilder {
         val totalBytes: Long,
         val active: Boolean,
         val signatureStatus: String,
+        val signatureKeyId: String?,
     )
 
     private data class StorageEntry(
@@ -174,7 +172,7 @@ object DiagnosticsBuilder {
         "Wine integration is Phase 4 and has not passed a physical-device test.",
         "CPU translation for x86 and x86-64 is not implemented.",
         "The image dry run copies a bounded, non-executable mapping, applies base relocations and unmaps it; it resolves no import.",
-        "Runtime package signatures are recorded but not verified.",
+        "Runtime package signatures are verified against pinned Ed25519 keys; a package is installed only when its signature is trusted.",
         "Static import analysis cannot discover LoadLibrary/GetProcAddress dependencies.",
     )
 }

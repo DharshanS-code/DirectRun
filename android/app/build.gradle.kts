@@ -13,11 +13,11 @@ android {
         applicationId = "dev.directrun"
         minSdk = 26
         targetSdk = 35
-        versionCode = 2
-        versionName = "0.2.0"
+        versionCode = 3
+        versionName = "0.3.0"
 
         ndk {
-            // DirectRun v0.2 targets ARM64 Android devices only.
+            // DirectRun v0.3 targets ARM64 Android devices only.
             abiFilters += "arm64-v8a"
         }
     }

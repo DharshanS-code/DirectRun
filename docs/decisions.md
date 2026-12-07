@@ -1,4 +1,4 @@
-# v0.2 design decisions and limits
+# v0.3 design decisions and limits
 
 ## Analyzer and package manager before runtime
 
@@ -56,9 +56,22 @@ Deliberate rules:
   digest checks. Failure deletes staging.
 - **App-private storage only.** Packages live under `files/runtime/packages/`.
   Removal re-checks canonical containment before deleting.
-- **Integrity is not authenticity.** A signature block can be parsed, but this
-  milestone does not verify it and never labels a package trusted. The UI says
-  "Unsigned" or "Signature unverified" in every case.
+- **Trust is pinned, never declared.** Installation requires an Ed25519
+  signature that verifies against a public key compiled into the build. A
+  package that merely contains a signature block is rejected unless its `keyId`
+  names an anchor and the bytes verify. Debug builds add one published test key;
+  release builds never include it. See `signature-scheme.md`.
+- **Binary canonical payload.** Signed bytes are a length-prefixed encoding, not
+  canonicalized JSON, so the Kotlin verifier and Python signer cannot disagree
+  about escaping or key order. A committed fixture is checked by both test
+  suites.
+- **Dependencies are explicit.** A package may declare up to 32 dependencies
+  with an optional minimum version. Required dependencies must already be
+  installed; optional ones only warn. Resolution uses a deterministic total
+  order over version strings, not full SemVer.
+- **Downloads are HTTPS-only and resumable.** The downloader uses a `.part` file
+  and HTTP `Range`, validates `Content-Range`, and caps the result at 2 GiB plus
+  512 MiB of ZIP overhead. Cancellation keeps the part file.
 - **No execution.** Activating a package changes active/previous pointers. It
   does not load a library, start a process, or configure Wine.
 
@@ -84,7 +97,6 @@ committed; CI installs the pinned Gradle version.
 
 - Wine integration and device-tested execution (Phase 4).
 - CPU translation for x86 and x86-64.
-- Signature trust: key distribution, rotation, revocation, and verification.
-- Package download/resume. Import currently requires a user-selected file.
+- Key rotation and revocation for the release anchor.
 - True cancellation of an in-flight native parse.
 - Graphics, audio, input, and application windows.

@@ -1,0 +1,85 @@
+{
+  "devPublicKeyBase64": "0a6M7j9UsyyCQJbp5Zy/CTPJd3AhkJxzk2qpOZvvLro=",
+  "devSignedManifest": {
+    "abi": "arm64-v8a",
+    "architecture": "arm64",
+    "components": [
+      {
+        "path": "bin/directrun-engine",
+        "sha256": "ABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABAB",
+        "sizeBytes": 12345
+      },
+      {
+        "path": "share/runtime.ini",
+        "sha256": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+        "sizeBytes": 7
+      }
+    ],
+    "dependencies": [
+      {
+        "id": "directrun.layer.core",
+        "minVersion": "0.9.0",
+        "optional": false
+      },
+      {
+        "id": "directrun.extra.fonts",
+        "optional": true
+      }
+    ],
+    "engine": "wine-arm64",
+    "id": "directrun.engine.test",
+    "minAndroidSdk": 26,
+    "name": "DirectRun test engine",
+    "notes": "Signed fixture\nsecond line",
+    "publisher": "DirectRun Tests",
+    "schema": "directrun.runtime-package/v1",
+    "signature": {
+      "algorithm": "ed25519",
+      "keyId": "directrun-dev-test-2026-12",
+      "value": "qzIYGB5z6Xm7XJcil7Qoiv5wOz4/jr75rDNN1nDfzFDcubrHR5O820nsXoVAnsgO5sx5VlHhm/mL6IMna2i4Ag=="
+    },
+    "version": "1.2.3"
+  },
+  "payloadHex": "64697265637472756e2e72756e74696d652d7061636b6167652f76310a7369676e61747572652d7061796c6f61640a0000001c64697265637472756e2e72756e74696d652d7061636b6167652f76310000001564697265637472756e2e656e67696e652e746573740000001544697265637452756e207465737420656e67696e6500000005312e322e330000000a77696e652d61726d36340000000561726d36340000000961726d36342d7638610000001a010000000f44697265637452756e205465737473010000001a5369676e656420666978747572650a7365636f6e64206c696e65000000020000001462696e2f64697265637472756e2d656e67696e65000000000000303900000040616261626162616261626162616261626162616261626162616261626162616261626162616261626162616261626162616261626162616261626162616261620000001173686172652f72756e74696d652e696e6900000000000000070000004063646364636463646364636463646364636463646364636463646364636463646364636463646364636463646364636463646364636463646364636463646364000000020000001464697265637472756e2e6c617965722e636f72650100000005302e392e30000000001564697265637472756e2e65787472612e666f6e74730001",
+  "releasePublicKeyBase64": "8QPDaQy4CjkXQDzdJx2pkg9j1VzQQ1cDTA1cWJ9ts+w=",
+  "releaseSignedManifest": {
+    "abi": "arm64-v8a",
+    "architecture": "arm64",
+    "components": [
+      {
+        "path": "bin/directrun-engine",
+        "sha256": "ABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABAB",
+        "sizeBytes": 12345
+      },
+      {
+        "path": "share/runtime.ini",
+        "sha256": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+        "sizeBytes": 7
+      }
+    ],
+    "dependencies": [
+      {
+        "id": "directrun.layer.core",
+        "minVersion": "0.9.0",
+        "optional": false
+      },
+      {
+        "id": "directrun.extra.fonts",
+        "optional": true
+      }
+    ],
+    "engine": "wine-arm64",
+    "id": "directrun.engine.test",
+    "minAndroidSdk": 26,
+    "name": "DirectRun test engine",
+    "notes": "Signed fixture\nsecond line",
+    "publisher": "DirectRun Tests",
+    "schema": "directrun.runtime-package/v1",
+    "signature": {
+      "algorithm": "ed25519",
+      "keyId": "directrun-release-2026-12",
+      "value": "Xq/GC3QMxJXzNWQS9sgoKhInavqigpT61Gyq0XHcAMlhWrSEmkADqzKboPhZ54jrJZUuA1rezQerI8DCaMdkCg=="
+    },
+    "version": "1.2.3"
+  }
+}
