@@ -66,15 +66,25 @@ jobs:
             "$llvm_bin/clang" --version
             jobs=$(nproc)
             minimal=(--disable-tests --without-x --without-wayland --without-freetype --without-opengl --without-vulkan)
+            target="aarch64-linux-android$ANDROID_API"
 
             printf '\n=== Native build tools (Linux x86-64) ===\n'
             cd "$host_build"
             "$source_dir/configure" --enable-win64 --enable-archs=none "${minimal[@]}"
             make -j "$jobs" __tooldeps__ nls/all
 
+            printf '\n=== Build Android posix_spawn compatibility library ===\n'
+            mkdir -p "$work/compat/include" "$work/compat/lib"
+            cp "$GITHUB_WORKSPACE/tools/wine-spike/compat/spawn.h" "$work/compat/include/spawn.h"
+            "$ndk_bin/clang++" --target="$target" -std=c++17 -fPIC \
+              -I"$work/compat/include" -c "$GITHUB_WORKSPACE/tools/wine-spike/compat/posix_spawn.cpp" \
+              -o "$work/compat/posix_spawn.o"
+            "$ndk_bin/llvm-ar" rcs "$work/compat/lib/libandroid-spawn.a" "$work/compat/posix_spawn.o"
+
             printf '\n=== Cross configure (Android AArch64 ELF and Windows AArch64 PE) ===\n'
             cd "$target_build"
-            target="aarch64-linux-android$ANDROID_API"
+            CPPFLAGS="-I$work/compat/include" \
+            LIBS="-L$work/compat/lib -landroid-spawn" \
             CC="$ndk_bin/clang --target=$target" \
             CXX="$ndk_bin/clang++ --target=$target" \
             LD="$ndk_bin/ld.lld" AR="$ndk_bin/llvm-ar" STRIP="$ndk_bin/llvm-strip" \
