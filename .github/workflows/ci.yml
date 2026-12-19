@@ -57,6 +57,48 @@ jobs:
         working-directory: tools/drp-sign
         run: python3 -m unittest -v
 
+  packer-tests:
+    name: Runtime package builder tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Run package builder tests
+        working-directory: tools/drp-pack
+        run: python3 -m unittest -v
+
+  windows-fixture:
+    name: Windows ARM64 console fixture
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Download pinned llvm-mingw
+        run: |
+          url=https://github.com/mstorsjo/llvm-mingw/releases/download/20230614/llvm-mingw-20230614-ucrt-ubuntu-20.04-x86_64.tar.xz
+          sha256=9ae925f9b205a92318010a396170e69f74be179ff549200e8122d3845ca243b8
+          curl -fsSL -o /tmp/llvm-mingw.tar.xz "$url"
+          printf '%s  %s\n' "$sha256" /tmp/llvm-mingw.tar.xz | sha256sum -c -
+          mkdir -p /tmp/llvm-mingw
+          tar -C /tmp/llvm-mingw --strip-components=1 -xf /tmp/llvm-mingw.tar.xz
+
+      - name: Compile and inspect console fixture
+        run: |
+          /tmp/llvm-mingw/bin/aarch64-w64-mingw32-clang -O2 -Wall -Wextra \
+            tools/fixtures/windows-arm64/hello-console.c -o hello-console.exe
+          python3 tools/fixtures/windows-arm64/check-pe.py hello-console.exe
+
+      - name: Upload console fixture
+        uses: actions/upload-artifact@v4
+        with:
+          name: directrun-windows-arm64-console-fixture
+          path: hello-console.exe
+          if-no-files-found: error
+
   android:
     name: Android debug build
     runs-on: ubuntu-latest
