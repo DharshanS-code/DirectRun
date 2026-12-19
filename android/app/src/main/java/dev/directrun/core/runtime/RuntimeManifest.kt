@@ -43,8 +43,8 @@ sealed interface ManifestResult {
  */
 object RuntimeManifestParser {
     const val SCHEMA_V1 = "directrun.runtime-package/v1"
-    const val MAX_MANIFEST_BYTES = 512 * 1024
-    const val MAX_COMPONENTS = 512
+    const val MAX_MANIFEST_BYTES = 2 * 1024 * 1024
+    const val MAX_COMPONENTS = 2048
     const val MAX_COMPONENT_BYTES = 1L * 1024 * 1024 * 1024
     const val MAX_TOTAL_BYTES = 2L * 1024 * 1024 * 1024
 
@@ -59,7 +59,7 @@ object RuntimeManifestParser {
 
     fun parse(bytes: ByteArray): ManifestResult {
         if (bytes.size > MAX_MANIFEST_BYTES) {
-            return ManifestResult.Invalid("Manifest is larger than 512 KiB.")
+            return ManifestResult.Invalid("Manifest is larger than 2 MiB.")
         }
         val text = runCatching { bytes.toString(Charsets.UTF_8) }
             .getOrElse { return ManifestResult.Invalid("Manifest is not valid UTF-8.") }
@@ -69,7 +69,7 @@ object RuntimeManifestParser {
     fun parse(raw: String): ManifestResult {
         if (raw.isBlank()) return ManifestResult.Invalid("Manifest is empty.")
         if (raw.length > MAX_MANIFEST_BYTES) {
-            return ManifestResult.Invalid("Manifest is larger than 512 KiB.")
+            return ManifestResult.Invalid("Manifest is larger than 2 MiB.")
         }
         val dto = try {
             gson.fromJson(raw, ManifestDto::class.java)

@@ -16,7 +16,7 @@ import java.util.zip.ZipFile
  */
 object RuntimePackageArchive {
     const val MANIFEST_ENTRY = "manifest.json"
-    private const val MAX_ARCHIVE_ENTRIES = 600
+    private const val MAX_ARCHIVE_ENTRIES = 4096
     private const val BUFFER_SIZE = 64 * 1024
 
     class VerificationException(message: String) : IOException(message)
