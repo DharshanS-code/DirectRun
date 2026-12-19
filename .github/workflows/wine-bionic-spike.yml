@@ -67,6 +67,24 @@ jobs:
               "$source_dir/tools/winegcc/winegcc.c"
             grep -Fq 'max-page-size=0x4000' "$source_dir/tools/winegcc/winegcc.c"
 
+            # Wine enables its Linux preloader for every linux* host. The
+            # preloader is a static fixed-address helper that needs execve, which
+            # an Android app cannot rely on; in-process loading uses loader/wine
+            # directly (WINELOADERNOEXEC=1). Disable it for linux-android*.
+            python3 - "$source_dir/configure.ac" "$source_dir/configure" <<'PATCH'
+            import sys
+            from pathlib import Path
+            old = "case $host_os in\n  linux*)\n"
+            new = "case $host_os in\n  linux-android*)\n    ;;\n  linux*)\n"
+            for name in sys.argv[1:]:
+                path = Path(name)
+                text = path.read_text()
+                if text.count(old) != 1:
+                    raise SystemExit(f"expected one linux* preloader block in {name}, found {text.count(old)}")
+                path.write_text(text.replace(old, new, 1))
+          PATCH
+            grep -Fq 'linux-android*)' "$source_dir/configure.ac"
+
             ndk_bin="${ANDROID_SDK_ROOT:?}/ndk/$NDK_VERSION/toolchains/llvm/prebuilt/linux-x86_64/bin"
             llvm_bin=/usr/lib/llvm-18/bin
             llvm_mingw_url=https://github.com/mstorsjo/llvm-mingw/releases/download/20230614/llvm-mingw-20230614-ucrt-ubuntu-20.04-x86_64.tar.xz
@@ -111,9 +129,8 @@ jobs:
 
             printf '\n=== Link the selected Wine targets (do not run them) ===\n'
             pe=dlls/ntdll/aarch64-windows/ntdll.dll
-            preloader=loader/wine-preloader
             elf_targets=(loader/wine server/wineserver dlls/ntdll/ntdll.so)
-            make -j "$jobs" V=1 "${elf_targets[@]}" "$pe" "$preloader"
+            make -j "$jobs" V=1 "${elf_targets[@]}" "$pe"
 
             printf '\n=== Verify Android ELF and Windows PE headers ===\n'
             fail_abi() {
@@ -160,19 +177,6 @@ jobs:
             grep -Fq 'Machine: IMAGE_FILE_MACHINE_ARM64 ' "$report" || fail_abi "$pe" 'expected Windows ARM64'
             grep -Eiq '^[[:space:]]*Magic:[[:space:]]+0x20b[[:space:]]*$' "$report" || fail_abi "$pe" 'expected PE32+ magic'
             grep -Fq 'IMAGE_FILE_DLL' "$report" || fail_abi "$pe" 'expected DLL characteristic'
-
-            printf '\n=== Inspect Wine preloader (not run) ===\n'
-            report="$evidence/wine-preloader.elf.txt"
-            "$ndk_bin/llvm-readelf" --wide -h -l -d -V -n "$preloader" | tee "$report" \
-              || fail_abi "$preloader" 'could not read ELF headers'
-            grep -Eq '^[[:space:]]*Class:[[:space:]]+ELF64$' "$report" || fail_abi "$preloader" 'expected ELF64'
-            grep -Eq '^[[:space:]]*Machine:[[:space:]]+AArch64$' "$report" || fail_abi "$preloader" 'expected AArch64'
-            grep -Fq 'NT_ANDROID_TYPE_IDENT' "$report" || fail_abi "$preloader" 'missing Android API note'
-            while IFS= read -r line; do
-              align=$(awk '{print $NF}' <<< "$line")
-              [[ "$align" == "0x4000" ]] \
-                || fail_abi "$preloader" "LOAD segment alignment $align is not 0x4000"
-            done < <(grep -E '^[[:space:]]*LOAD[[:space:]]' "$report")
 
             printf '\n=== Compile minimal Windows ARM64 console program (not run) ===\n'
             "$work/llvm-mingw/bin/aarch64-w64-mingw32-clang" -O2 -Wall -Wextra \
