@@ -85,7 +85,7 @@ jobs:
             printf '\n=== Build Android posix_spawn compatibility library ===\n'
             mkdir -p "$work/compat/include" "$work/compat/lib"
             cp "$GITHUB_WORKSPACE/tools/wine-spike/compat/spawn.h" "$work/compat/include/spawn.h"
-            "$ndk_bin/clang++" --target="$target" -std=c++17 -fPIC \
+            "$ndk_bin/clang++" --target="$target" -std=c++17 -fno-exceptions -fno-rtti -fPIC \
               -I"$work/compat/include" -c "$GITHUB_WORKSPACE/tools/wine-spike/compat/posix_spawn.cpp" \
               -o "$work/compat/posix_spawn.o"
             "$ndk_bin/llvm-ar" rcs "$work/compat/lib/libandroid-spawn.a" "$work/compat/posix_spawn.o"
