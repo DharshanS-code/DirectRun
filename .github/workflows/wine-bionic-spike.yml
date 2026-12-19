@@ -21,6 +21,11 @@ jobs:
       ANDROID_API: '26'
       LC_ALL: C
     steps:
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: ""
+
       - name: Install build tools and NDK
         run: |
           sudo apt-get update
