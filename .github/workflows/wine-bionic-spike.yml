@@ -1,0 +1,136 @@
+name: Wine Bionic ARM64 spike
+
+# Branch-only experiment. Do not make this part of the app's normal CI.
+'on':
+  push:
+    branches: [spike/wine-bionic-arm64]
+
+permissions:
+  contents: read
+
+jobs:
+  cross-build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    env:
+      WINE_REVISION: db11d0fe6a169c457e23d007e20404643d067aa8 # wine-11.0
+      NDK_VERSION: 27.0.12077973
+      ANDROID_API: '26'
+      LC_ALL: C
+    steps:
+      - name: Install build tools and NDK
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends bison flex clang-18 lld-18 llvm-18
+          sdkmanager --install "ndk;$NDK_VERSION"
+
+      - name: Cross-build Wine core and inspect linked binaries
+        timeout-minutes: 35
+        run: |
+          set -euo pipefail
+          work=$(mktemp -d "$RUNNER_TEMP/wine-bionic.XXXXXX")
+          evidence="$RUNNER_TEMP/wine-bionic-evidence"
+          source_dir="$work/src"
+          host_build="$work/host"
+          target_build="$work/android"
+          mkdir -p "$evidence" "$source_dir" "$host_build" "$target_build" "$work/empty-pc"
+          collect_config_logs() {
+            if [[ -f "$host_build/config.log" ]]; then
+              cp "$host_build/config.log" "$evidence/host-config.log"
+            fi
+            if [[ -f "$target_build/config.log" ]]; then
+              cp "$target_build/config.log" "$evidence/android-config.log"
+            fi
+          }
+          trap collect_config_logs EXIT
+
+          {
+            git -C "$source_dir" init --quiet
+            git -C "$source_dir" fetch --depth 1 https://github.com/wine-mirror/wine.git "$WINE_REVISION"
+            git -C "$source_dir" checkout --quiet --detach FETCH_HEAD
+            test "$(git -C "$source_dir" rev-parse HEAD)" = "$WINE_REVISION"
+            printf 'Wine %s, NDK %s, Android API %s\n' "$WINE_REVISION" "$NDK_VERSION" "$ANDROID_API"
+
+            ndk_bin="${ANDROID_SDK_ROOT:?}/ndk/$NDK_VERSION/toolchains/llvm/prebuilt/linux-x86_64/bin"
+            llvm_bin=/usr/lib/llvm-18/bin
+            export PATH="$llvm_bin:$PATH"
+            "$ndk_bin/clang" --version
+            "$llvm_bin/clang" --version
+            jobs=$(nproc)
+            minimal=(--disable-tests --without-x --without-wayland --without-freetype --without-opengl --without-vulkan)
+
+            printf '\n=== Native build tools (Linux x86-64) ===\n'
+            cd "$host_build"
+            "$source_dir/configure" --enable-win64 --enable-archs=none "${minimal[@]}"
+            make -j "$jobs" __tooldeps__ nls/all
+
+            printf '\n=== Cross configure (Android AArch64 ELF and Windows AArch64 PE) ===\n'
+            cd "$target_build"
+            target="aarch64-linux-android$ANDROID_API"
+            CC="$ndk_bin/clang --target=$target" \
+            CXX="$ndk_bin/clang++ --target=$target" \
+            LD="$ndk_bin/ld.lld" AR="$ndk_bin/llvm-ar" STRIP="$ndk_bin/llvm-strip" \
+            PKG_CONFIG_LIBDIR="$work/empty-pc" PKG_CONFIG_PATH= enable_wineandroid_drv=no \
+              "$source_dir/configure" --build=x86_64-pc-linux-gnu --host=aarch64-linux-android \
+                --with-wine-tools="$host_build" --enable-archs=aarch64 --with-mingw="$llvm_bin/clang" \
+                "${minimal[@]}"
+
+            printf '\n=== Link the selected Wine targets (do not run them) ===\n'
+            pe=dlls/ntdll/aarch64-windows/ntdll.dll
+            elf_targets=(loader/wine server/wineserver dlls/ntdll/ntdll.so)
+            make -j "$jobs" V=1 "${elf_targets[@]}" "$pe"
+
+            printf '\n=== Verify Android ELF and Windows PE headers ===\n'
+            fail_abi() {
+              printf 'ABI check failed for %s: %s\n' "$1" "$2" >&2
+              exit 1
+            }
+            # The first four descriptor bytes of NT_ANDROID_TYPE_IDENT are the API level (little-endian).
+            printf -v api_bytes '%02x %02x %02x %02x' \
+              "$(( ANDROID_API & 255 ))" "$(( (ANDROID_API >> 8) & 255 ))" \
+              "$(( (ANDROID_API >> 16) & 255 ))" "$(( (ANDROID_API >> 24) & 255 ))"
+            for binary in "${elf_targets[@]}"; do
+              report="$evidence/${binary##*/}.elf.txt"
+              "$ndk_bin/llvm-readelf" --wide -h -l -d -V -n "$binary" | tee "$report" \
+                || fail_abi "$binary" 'could not read ELF headers'
+              grep -Eq '^[[:space:]]*Class:[[:space:]]+ELF64$' "$report" || fail_abi "$binary" 'expected ELF64'
+              grep -Eq '^[[:space:]]*Machine:[[:space:]]+AArch64$' "$report" || fail_abi "$binary" 'expected AArch64'
+              grep -Eq '^[[:space:]]*Type:[[:space:]]+DYN([[:space:]]|$)' "$report" || fail_abi "$binary" 'expected ELF type DYN'
+              grep -Fq 'Shared library: [libc.so]' "$report" || fail_abi "$binary" 'expected Bionic libc.so dependency'
+              if grep -Eq 'GLIBC_|Shared library: \[(libc\.so\.6|libpthread\.so\.0|libdl\.so\.2|librt\.so\.1)\]' "$report"; then
+                fail_abi "$binary" 'unexpected glibc dependency'
+              fi
+              if [[ "$binary" == *.so ]]; then
+                if grep -Eq '^[[:space:]]*INTERP[[:space:]]' "$report"; then
+                  fail_abi "$binary" 'unexpected program interpreter'
+                fi
+              else
+                grep -Fq '[Requesting program interpreter: /system/bin/linker64]' "$report" \
+                  || fail_abi "$binary" 'expected /system/bin/linker64 interpreter'
+              fi
+              note=$(grep -A 1 -E '^[[:space:]]*Android[[:space:]]+0x[[:xdigit:]]+[[:space:]]+NT_ANDROID_TYPE_IDENT[[:space:]]*$' "$report") \
+                || fail_abi "$binary" 'missing NT_ANDROID_TYPE_IDENT note'
+              grep -Eq "^[[:space:]]*description data: $api_bytes([[:space:]]|$)" <<< "$note" \
+                || fail_abi "$binary" "expected Android API $ANDROID_API in NT_ANDROID_TYPE_IDENT"
+              printf 'Verified Android API %s in %s\n' "$ANDROID_API" "$binary"
+            done
+            report="$evidence/ntdll.dll.pe.txt"
+            "$llvm_bin/llvm-readobj" --file-header "$pe" | tee "$report" || fail_abi "$pe" 'could not read PE headers'
+            grep -Fq 'Machine: IMAGE_FILE_MACHINE_ARM64 ' "$report" || fail_abi "$pe" 'expected Windows ARM64'
+            grep -Eiq '^[[:space:]]*Magic:[[:space:]]+0x20b[[:space:]]*$' "$report" || fail_abi "$pe" 'expected PE32+ magic'
+            grep -Fq 'IMAGE_FILE_DLL' "$report" || fail_abi "$pe" 'expected DLL characteristic'
+            printf '\nPASS: Wine core link check only; no Android or Windows program was run.\n'
+          } 2>&1 | tee "$evidence/build.log"
+
+      - name: Retain build logs and ABI reports (no Wine binaries)
+        if: ${{ !cancelled() }}
+        # actions/upload-artifact v4.6.2
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: wine-bionic-arm64-evidence
+          path: ${{ runner.temp }}/wine-bionic-evidence/
+          if-no-files-found: warn
+          retention-days: 7
