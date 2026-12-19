@@ -71,18 +71,8 @@ jobs:
             # preloader is a static fixed-address helper that needs execve, which
             # an Android app cannot rely on; in-process loading uses loader/wine
             # directly (WINELOADERNOEXEC=1). Disable it for linux-android*.
-            python3 - "$source_dir/configure.ac" "$source_dir/configure" <<'PATCH'
-            import sys
-            from pathlib import Path
-            old = "case $host_os in\n  linux*)\n"
-            new = "case $host_os in\n  linux-android*)\n    ;;\n  linux*)\n"
-            for name in sys.argv[1:]:
-                path = Path(name)
-                text = path.read_text()
-                if text.count(old) != 1:
-                    raise SystemExit(f"expected one linux* preloader block in {name}, found {text.count(old)}")
-                path.write_text(text.replace(old, new, 1))
-          PATCH
+            python3 "$GITHUB_WORKSPACE/tools/wine-spike/disable-preloader.py" \
+              "$source_dir/configure.ac" "$source_dir/configure"
             grep -Fq 'linux-android*)' "$source_dir/configure.ac"
 
             ndk_bin="${ANDROID_SDK_ROOT:?}/ndk/$NDK_VERSION/toolchains/llvm/prebuilt/linux-x86_64/bin"
