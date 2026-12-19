@@ -63,9 +63,16 @@ jobs:
 
             ndk_bin="${ANDROID_SDK_ROOT:?}/ndk/$NDK_VERSION/toolchains/llvm/prebuilt/linux-x86_64/bin"
             llvm_bin=/usr/lib/llvm-18/bin
-            export PATH="$llvm_bin:$PATH"
+            llvm_mingw_url=https://github.com/mstorsjo/llvm-mingw/releases/download/20230614/llvm-mingw-20230614-ucrt-ubuntu-20.04-x86_64.tar.xz
+            llvm_mingw_sha256=9ae925f9b205a92318010a396170e69f74be179ff549200e8122d3845ca243b8
+            curl -fsSL -o "$work/llvm-mingw.tar.xz" "$llvm_mingw_url"
+            printf '%s  %s\n' "$llvm_mingw_sha256" "$work/llvm-mingw.tar.xz" | sha256sum -c -
+            mkdir -p "$work/llvm-mingw"
+            tar -C "$work/llvm-mingw" --strip-components=1 -xf "$work/llvm-mingw.tar.xz"
+            export PATH="$work/llvm-mingw/bin:$llvm_bin:$PATH"
             "$ndk_bin/clang" --version
             "$llvm_bin/clang" --version
+            "$work/llvm-mingw/bin/aarch64-w64-mingw32-clang" --version
             jobs=$(nproc)
             minimal=(--disable-tests --without-x --without-wayland --without-freetype --without-opengl --without-vulkan)
             target="aarch64-linux-android$ANDROID_API"
@@ -92,7 +99,7 @@ jobs:
             LD="$ndk_bin/ld.lld" AR="$ndk_bin/llvm-ar" STRIP="$ndk_bin/llvm-strip" \
             PKG_CONFIG_LIBDIR="$work/empty-pc" PKG_CONFIG_PATH= enable_wineandroid_drv=no \
               "$source_dir/configure" --build=x86_64-pc-linux-gnu --host=aarch64-linux-android \
-                --with-wine-tools="$host_build" --enable-archs=aarch64 --with-mingw="$llvm_bin/clang" \
+                --with-wine-tools="$host_build" --enable-archs=aarch64 --with-mingw=llvm-mingw \
                 "${minimal[@]}"
 
             printf '\n=== Link the selected Wine targets (do not run them) ===\n'
