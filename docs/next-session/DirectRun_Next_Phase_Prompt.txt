@@ -1,0 +1,371 @@
+DIRECTRUN — NEXT-SESSION PROMPT
+Phase 4 completion: first controlled Windows ARM64 execution on unrooted Android
+Written: 2026-12-19
+
+======================================================================
+1. CURRENT REPOSITORY STATE AND VERIFIED COMPLETION
+======================================================================
+
+Repository: /sdcard/Download/claude-workspace/DirectRun
+Remote: https://github.com/DharshanS-code/DirectRun.git
+Main baseline before this session: eba5893 (v0.3 analyzer, signed packages,
+readiness preflight, dry-run mapper).
+
+This session added the Phase 4 runtime foundation on feature branch
+`feat/phase4-runtime-foundation` and opened PR #1:
+https://github.com/DharshanS-code/DirectRun/pull/1
+
+Commits on the feature branch before the final handoff docs:
+- 8c788d1 feat(runtime): add staged .drp package builder
+- df37b6b ci: build and check Windows ARM64 console fixture
+- the progress-report/next-session docs commit (see `git log --oneline -5 main`)
+
+PR #1 is merged to `main` only after all required GitHub Actions checks pass.
+Verify the final state before coding:
+  gh pr view 1 -R DharshanS-code/DirectRun
+  git fetch origin
+  git switch main && git pull --ff-only
+  git log --oneline -8
+  git status --short
+
+The Wine build experiment remains branch-only and is NOT merged into `main`:
+- Branch: `spike/wine-bionic-arm64`
+- Head at handoff: f37e0d7 (docs commit; build code at 1bf29fa)
+- Workflow: `.github/workflows/wine-bionic-spike.yml` (push-triggered only,
+  runs on ubuntu-24.04, uploads text evidence only, no Wine binaries)
+- Final green build run: 50492111316 at 1bf29fa
+- Docs commit CI: 50493539884 passed; spike workflow rerun 50493539829 was
+  still running when this prompt was written; check `gh run list --branch
+  spike/wine-bionic-arm64`.
+- Downloaded evidence from run 50492111316 was inspected locally and confirmed
+  the findings in section 5 below.
+
+Graphify status: `graphify-out/` was generated 2026-12-07 and is gitignored.
+It predates this session's files and is not authoritative for them. Use it as
+the primary navigation map for the existing repository, but verify every
+important finding directly in source, build files, tests and Git history. Do
+not commit generated Graphify output unless there is a specific reason.
+
+======================================================================
+2. COMPLETED FEATURES AND FILE PATHS
+======================================================================
+
+- `tools/drp-pack/pack.py` — builds a reproducible signed `.drp` package from
+  a staged directory. Sorted components, SHA-256 and sizes in `manifest.json`,
+  fixed ZIP timestamps, atomic output outside the staging root, rejects
+  symlinks/non-regular files/unsafe or reserved paths/case-insensitive
+  duplicates/oversized inputs. Reuses `tools/drp-sign` Ed25519 code.
+- `tools/drp-pack/test_pack.py` — 25 tests, including an 882-file staged-shape
+  package and limit checks.
+- Package limits aligned in:
+  - `android/app/src/main/java/dev/directrun/core/runtime/RuntimeManifest.kt`
+    (MAX_MANIFEST_BYTES = 2 MiB, MAX_COMPONENTS = 2048, total 2 GiB)
+  - `android/app/src/main/java/dev/directrun/core/runtime/RuntimePackageVerifier.kt`
+    (MAX_ARCHIVE_ENTRIES = 4096)
+  - `tools/drp-pack/pack.py` (`Limits`)
+  - `docs/runtime-package-format.md`
+  - `android/app/src/test/java/dev/directrun/core/runtime/RuntimeManifestParserTest.kt`
+- `tools/fixtures/windows-arm64/hello-console.c` — minimal Windows console
+  fixture; prints "DirectRun Windows ARM64 console test" and exits 0.
+- `tools/fixtures/windows-arm64/check-pe.py` — checks ARM64 PE32+ console
+  headers (machine 0xAA64, PE32+ magic 0x20B, subsystem 3).
+- `.github/workflows/ci.yml` — added `packer-tests` and `windows-fixture`
+  jobs. The fixture job downloads pinned llvm-mingw 20230614 with SHA-256
+  verification, compiles `hello-console.exe`, checks headers, and uploads the
+  `directrun-windows-arm64-console-fixture` artifact.
+- `README.md` — updated repository layout, CI list, stale signature/download
+  limitations, and Phase 4 status wording.
+- `docs/runtime-package-format.md` — documented the builder and new limits.
+- `docs/progress-report-2026-12-08.md` — preserved as an archived snapshot
+  with spike links pointing to the branch-only spike branch.
+- `docs/progress-report-2026-12-19.md` — this session's evidence report.
+- `docs/next-session/DirectRun_Next_Phase_Prompt.txt` — this prompt.
+
+CI result for commit df37b6b: runs 50494008567 (pull_request) and 50493985500
+(push) passed all six jobs:
+native PE parser tests, Rust engine tests, signer tests, package builder tests,
+Windows ARM64 console fixture, and Android JVM unit tests + debug APK build.
+The fixture artifact was downloaded and independently checked: 87,040-byte
+ARM64 PE32+ console executable, subsystem 3.
+
+======================================================================
+3. ARCHITECTURE DECISIONS MADE AND WHY
+======================================================================
+
+- Upstream Wine 11.0 pinned at db11d0fe6a169c457e23d007e20404643d067aa8 is the
+  selected Phase 4 integration path. Termux/Winedroid evidence showed patched
+  Wine can link for Android ARM64, but DirectRun needed its own minimal
+  reproducibility check at NDK 27.0.12077973 and API 26.
+- Spike cross-build uses NDK 27.0.12077973 for `aarch64-linux-android26` and
+  pinned llvm-mingw 20230614 for Windows ARM64 PE. API 26 needs the vendored
+  AOSP `posix_spawn` shim (BSD-2-Clause) on the spike branch.
+- 16 KiB page compatibility: `tools/winegcc/winegcc.c` hard-codes
+  `-Wl,-z,max-page-size=0x1000`; the spike patches it to `0x4000` and passes
+  `LDFLAGS="-Wl,-z,max-page-size=16384"`. Verified `LOAD` alignment 0x4000.
+- Wine's Linux preloader is disabled for `linux-android*` on the spike branch.
+  It is static, fixed-address, 4 KiB aligned and requires `execv()`. The
+  intended Android path is in-process loading with `WINELOADERNOEXEC=1` or
+  executables packaged in the APK native library directory.
+- DirectRun targets SDK 35. On targetSdk >= 29, SELinux `untrusted_app` allows
+  `dlopen`/execute on `app_data_file` but denies `execve` (`execute_no_trans`);
+  only `apk_data_file` files in `nativeLibraryDir` are both dlopen- and
+  exec-able. Do NOT silently lower targetSdk as a workaround. Choose either:
+  (a) package needed executables as APK native libraries
+      (`extractNativeLibs` / `useLegacyPackaging`) and exec from
+      `nativeLibraryDir`, or
+  (b) use an in-process loader (`dlopen("ntdll.so")` + `__wine_main` with
+      `WINELOADERNOEXEC=1`) and investigate how `wineserver` is started.
+  Youri Winedroid's targetSdk 28 host and GameNative's modern
+  `libredirect-bionic-wx` shim are reference implementations; do not copy
+  GPL-3 code, and do not rely on private Android APIs.
+- Package limits were raised based on measured Wine staging: 882 files and
+  1,116,237,713 bytes (~1.04 GiB), exceeding the previous 512/600 limits.
+  New limits (2 MiB manifest / 2048 components / 4096 entries / 2 GiB total)
+  keep parsing bounded while allowing a full staged runtime.
+- `tools/drp-pack` reuses `tools/drp-sign` rather than duplicating Ed25519.
+  Debug builds trust the public development anchor
+  `directrun-dev-test-2026-12` (seed in `tools/drp-sign/dev-seed.hex`);
+  release builds do not. Never commit a real release private seed.
+
+======================================================================
+4. BUILD AND TEST COMMANDS THAT ACTUALLY WORK
+======================================================================
+
+Local (Termux/proot Debian aarch64, no JDK/Gradle/Cargo):
+- Package builder tests:
+  `cd tools/drp-pack && python3 -m unittest -v`
+  Expected: 25 tests OK.
+- Signer tests:
+  `cd tools/drp-sign && python3 -m unittest -v`
+  Expected: 11 tests OK.
+- Python syntax:
+  `python3 -m py_compile tools/drp-pack/pack.py tools/drp-pack/test_pack.py tools/fixtures/windows-arm64/check-pe.py`
+- Host PE parser tests (CMake configure currently fails in Termux due the
+  proot sysroot, so compile manually):
+  `clang++ -std=c++17 -Wall -Wextra -Wpedantic -I native/pe_parser/include native/pe_parser/src/pe_parser.cpp native/pe_parser/tests/pe_parser_tests.cpp -fsanitize=address,undefined -fno-omit-frame-pointer -o /tmp/opencode/pe_parser_tests && /tmp/opencode/pe_parser_tests`
+  Expected: `OK: 315 checks passed`.
+
+GitHub Actions (authoritative build environment):
+- Normal CI runs on push/pull_request: native-tests, rust-engine,
+  signer-tests, packer-tests, windows-fixture, android (SDK 35, build-tools
+  35.0.0, NDK 27.0.12077973, CMake 3.22.1, Gradle 8.9; `:app:testDebugUnitTest`
+  and `:app:assembleDebug`).
+- Inspect: `gh run list -R DharshanS-code/DirectRun --limit 10`
+- Download fixture:
+  `gh run download <run-id> -R DharshanS-code/DirectRun -n directrun-windows-arm64-console-fixture`
+  (if gh reports path traversal, download the artifact zip through the GitHub
+  API as done this session and unzip it).
+- Spike branch workflow is push-triggered only. To rerun, push a commit to
+  `spike/wine-bionic-arm64` or `gh run rerun <run-id> -R DharshanS-code/DirectRun`.
+
+Local environment constraints:
+- Phone-only: Termux proot Debian 13 aarch64, no PC, no emulator/KVM, no root,
+  no local `java`, `gradle`, or `cargo`. Disk and RAM are constrained; avoid
+  large local builds/downloads. GitHub Actions is the build authority.
+- Android shared storage paths vs Termux/proot paths matter; do not assume
+  desktop Linux tools or systemd.
+
+======================================================================
+5. TEST RESULTS, EVIDENCE AND TECHNICAL LIMITATIONS
+======================================================================
+
+Verified:
+- Wine core cross-link passed in CI (run 50492111316): `loader/wine`,
+  `server/wineserver`, `dlls/ntdll/ntdll.so` are AArch64 Android ELF64 DYN
+  with API 26 note; loader/wineserver use `/system/bin/linker64`; ntdll.so has
+  no interpreter; no glibc markers. `dlls/ntdll/aarch64-windows/ntdll.dll` is
+  ARM64 PE32+ DLL. `hello-console.exe` is ARM64 PE32+ console subsystem 3.
+- All 27 staged ELF files have `LOAD` alignment 0x4000 (16 KiB). The only
+  `DT_NEEDED` names are libc.so, libdl.so, libm.so, ntdll.so, win32u.so.
+- Staged `make install-lib`: 882 regular files, 1,116,237,713 bytes (~1.04
+  GiB): 754 Windows PE files under lib/wine/aarch64-windows; 26 Unix .so plus
+  loader/wine under lib/wine/aarch64-unix; wineserver under bin; 87 files under
+  share/wine (NLS, winmd, wine.inf); 14 man pages.
+- Builder/signer/native tests and all CI jobs listed in section 4 passed.
+
+Not yet verified / limitations:
+- NO Android ELF or Windows PE from the Wine build has been executed. No real
+  Windows application has run through DirectRun. The launch gate stays closed.
+- Wine's `wineserver` is a separate executable. A real launch must establish
+  whether it can run from APK nativeLibraryDir, via an allowed helper, or
+  whether the in-process loader can start/connect to it. `WINELOADERNOEXEC=1`
+  only prevents the loader from re-execing preloader/self; it does not by
+  itself provide a wineserver process.
+- The Wine staging includes man pages and possibly optional files (winmd,
+  maybe unused NLS); trim deliberately, but do not assume NLS/wine.inf are
+  unnecessary without testing prefix creation and console execution.
+- DirectRun's readiness evaluator intentionally returns `canLaunch = false`
+  and Run opens a diagnostic preflight. Do not fake a ready state before
+  device evidence.
+- x86/x86-64 translation, GUI, graphics, audio, input, thermal and performance
+  claims are out of scope until separately implemented and measured.
+- Local Android build/lint was not run on the phone; CI built the debug APK and
+  ran JVM tests only.
+
+======================================================================
+6. DEPENDENCIES AND VERSIONS INTRODUCED/CHANGED
+======================================================================
+
+- No new app/runtime dependencies were added to Gradle/Cargo.
+- CI fixture toolchain: llvm-mingw 20230614 (ucrt ubuntu-20.04 x86_64),
+  SHA-256 9ae925f9b205a92318010a396170e69f74be179ff549200e8122d3845ca243b8.
+- Spike toolchain: Wine 11.0 revision
+  db11d0fe6a169c457e23d007e20404643d067aa8; NDK 27.0.12077973; Android API 26;
+  host Ubuntu 24.04 LLVM 18; vendored `posix_spawn` shim BSD-2-Clause.
+- Package limits changed: manifest 512 KiB -> 2 MiB; components 512 -> 2048;
+  archive entries 600 -> 4096; total/per-component limits unchanged (2 GiB /
+  1 GiB).
+- No real keys/secrets are stored in the repository. The dev seed is public
+  and debug-only.
+
+======================================================================
+7. NEXT PHASE OBJECTIVE
+======================================================================
+
+Complete the Phase 4 execution gate: make a real Windows ARM64 console
+application run locally through DirectRun on a physical, unrooted ARM64 Android
+device, under the real app UID, with reproducible evidence and clean process
+shutdown. Only after that should Phase 5 (application windows) begin. Keep x86
+and x86-64 out of the supported claim until their own real tests pass.
+
+Immediate priorities in dependency order:
+
+A. Inspect the latest repository and spike branch first.
+   - Verify `main` contains PR #1 and read the current `RunReadiness` /
+     `RuntimePackageStore` / `RuntimeScreen` code. Do not assume old line
+     numbers or APIs.
+   - Read `docs/progress-report-2026-12-19.md` and the spike branch's
+     `docs/wine-bionic-spike.md`, workflow and `tools/wine-spike/` scripts.
+   - Check GitHub auth/repo/PR state before changing anything.
+
+B. Decide and implement the controlled launch/session mechanism.
+   - Compare the two allowed paths for targetSdk 35:
+     (1) in-process `dlopen` + `__wine_main` with `WINELOADERNOEXEC=1`, and
+         resolving `wineserver` startup/connection;
+     (2) packaging required executables (`loader/wine`, `wineserver`, etc.) as
+         APK native libraries and exec from `nativeLibraryDir`.
+   - Verify the exact Wine 11.0 loader/ntdll entry point and environment
+     requirements from the pinned source, not from memory. Avoid private
+     Android APIs and GPL-3 shim code; review licenses of any new shim.
+   - Put the experiment behind an explicit debug/experimental path that records
+     a real result. Do not make normal Run readiness claim support until the
+     device test passes. Do not lower targetSdk silently.
+
+C. Produce a testable runtime package on the device.
+   - Trim the staged install (exclude man pages; test whether winmd/NLS are
+     needed) and build a signed `.drp` with `tools/drp-pack` using the debug
+     dev anchor (`tools/drp-sign/dev-seed.hex`, key id
+     `directrun-dev-test-2026-12`) for a debug APK.
+   - The full Wine staging is ~1.04 GiB and now fits the new limits. Keep
+     package staging/install app-private and verify through the existing
+     `RuntimePackageStore` rather than bypassing signature/size/hash checks.
+   - The spike currently uploads text evidence only. To get Wine binaries onto
+     a device, decide and document a safe method (for example a deliberate
+     test-only CI artifact with required LGPL notices/source references, or a
+     local/user-provided build). Do not commit Wine binaries to the repository,
+     do not publish a release, and do not expose secrets. Review Wine's
+     LGPL-2.1-or-later notice and corresponding-source obligations before
+     distributing any build.
+
+D. Run the physical-device gate (console first).
+   - Install the CI debug APK artifact (`directrun-debug-apk`) and the test
+     runtime package on a physical, unrooted ARM64 Android device (API 26+;
+     note API level and ABI).
+   - Run `hello-console.exe` from the CI fixture artifact
+     (`directrun-windows-arm64-console-fixture`) through the controlled
+     experiment.
+   - Expected output: `DirectRun Windows ARM64 console test` and exit 0. If it
+     fails, capture the exact error/logcat/Wine debug log and classify it as
+     loader, linker namespace, SELinux, wineserver, prefix/wineboot, missing
+     DLL, page-size, or fixture issue. Do not weaken security or fake success.
+   - Record: device model, Android version/API, ABI/CPU/GPU, runtime/package
+     version, command, launch result, logs, exit status, startup time, RAM/CPU
+     and thermal observations where measurable, file access, and cleanup
+     (no orphan wine/wineserver processes). Save redacted evidence in docs or
+     PR without secrets or user data.
+
+E. Only after console passes, attempt a minimal Windows GUI experiment and
+   document what is actually proven. Keep Phase 5 window/input work separate
+   unless the console gate is already green and measured.
+
+F. Update docs, tests and GitHub workflow.
+   - Add automated tests for any new session/launch logic that can run on JVM
+     or host; keep native/device-specific checks clearly identified.
+   - Update `README.md`, `docs/progress-report-*.md`, `docs/decisions.md`,
+     package/launch docs and the TODO checklist to match evidence. Do not mark
+     device items complete without a real run.
+   - Use a feature branch, commit logically, open a PR, review diff and CI,
+     merge only when required checks pass and the change is safe/scoped. Do
+     not merge the branch-only Wine spike into `main` unless a later explicit
+     decision changes that rule.
+
+G. Prepare the next-session prompt for the phase after the device gate (likely
+   Phase 5 application windows, or further Phase 4 hardening if the console
+   gate remains blocked).
+
+======================================================================
+8. ACCEPTANCE CRITERIA FOR THIS NEXT PHASE
+======================================================================
+
+1. A reproducible, documented launch mechanism exists for DirectRun on
+   targetSdk 35 without root, cloud execution, or silent targetSdk lowering.
+2. A signed runtime package built from the Wine staging can be imported,
+   verified and installed by DirectRun's existing package code, with no
+   signature/size/hash bypass.
+3. `hello-console.exe` actually runs on a physical, unrooted ARM64 Android
+   device through DirectRun's controlled experiment, producing the expected
+   stdout and exit status 0.
+4. The run has evidence: device/Android/ABI details, exact runtime/package
+   version, logs, exit status, startup time, memory/CPU/thermal observations
+   where measurable, file access and confirmed process cleanup.
+5. If the device gate cannot be performed, every independent code/test/doc task
+   is completed, the exact blocker and smallest user action are stated, and no
+   success is claimed.
+6. GitHub PR passes native, Rust, signer, packer, fixture, JVM tests and APK
+   build; merge only when checks are green and the diff is scoped/safe.
+7. Security/license constraints hold: untrusted EXE/package handling remains
+   defensive, no secrets in Git/logs/artifacts, no private Android APIs, no
+   GPL-3 code copied, Wine LGPL notices/source obligations reviewed before
+   redistributing binaries, and no public release.
+
+======================================================================
+9. SECURITY AND LICENSE CONSTRAINTS
+======================================================================
+
+- Treat imported EXEs, DLLs and packages as untrusted. Do not execute an
+  imported file during static analysis; only run the controlled fixture through
+  the deliberately designed runtime experiment.
+- Keep PE parsing bounds-checked, ZIP extraction confined, signatures verified
+  against pinned anchors before install, and package hashing/size checks in
+  place. Never bypass verification for a device test.
+- Do not copy GPL-3 shim code. The spike's `posix_spawn` shim is BSD-2-Clause;
+  preserve its license/attribution if reused. Wine is LGPL-2.1-or-later; review
+  notices and corresponding-source obligations at the pinned revision before
+  redistributing any Wine binaries. No Wine binaries in the repository.
+- No secrets, tokens, private keys or user data in commits, logs, screenshots
+  or artifacts. The repository's `tools/drp-sign/dev-seed.hex` is a public
+  debug-only test seed, not a production key. Release builds must not trust it.
+- No public release, paid service, unrelated repository change, or destructive
+  cleanup of user data.
+
+======================================================================
+10. ENVIRONMENT AND OPERATING INSTRUCTIONS
+======================================================================
+
+- You are running in a phone-only environment: Termux proot Debian 13 aarch64,
+  no PC/emulator/KVM/root, no local JDK/Gradle/Cargo, limited disk/RAM. Check
+  actual environment before commands; do not assume Ubuntu/systemd/Docker.
+- Use GitHub Actions as the authoritative build/test environment. Local native
+  tests can use the manual `clang++` command in section 4; local Python tests
+  work. Do not attempt huge local builds that exhaust storage/RAM.
+- Preserve uncommitted user work. Inspect `git status`, branches, remotes and
+  recent commits before editing. Do not force-push or delete branches/tags that
+  may contain user work.
+- Use Graphify output as the primary repo map but verify against source; it is
+  stale for this session's new files and gitignored.
+- Do not stop after an audit or plan. Implement the next feasible work
+  autonomously, test it, fix failures, update docs, open/merge the PR when
+  checks pass, and produce an evidence-based final report A-F as specified in
+  the continuation master prompt. If the physical device gate blocks final
+  completion, complete all independent work and clearly state the blocker and
+  smallest user action.
