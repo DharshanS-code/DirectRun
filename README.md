@@ -100,7 +100,10 @@ native/
   CMakeLists.txt       Android shared library and host test targets
 rust/engine/           Host probe, launch-plan evaluator, PE inspector and dry-run mapper (cdylib + JNI)
 tools/drp-sign/        Offline Ed25519 manifest signer and its tests
-.github/workflows/     CI: native tests, Rust engine tests, signer tests, JVM tests, APK build
+tools/drp-pack/        Staged-directory `.drp` package builder and tests
+tools/fixtures/windows-arm64/
+                       Minimal console fixture compiled for Windows ARM64 in CI
+.github/workflows/     CI: native tests, Rust engine tests, signer/packer tests, fixture, JVM tests, APK build
 docs/                  Engineering notes, design record, package format
 ```
 
@@ -119,7 +122,12 @@ request runs:
    inspector and dry-run mapper on Linux.
 3. `signer-tests` — runs the `tools/drp-sign` unit tests, including the RFC 8032
    vectors and the committed cross-language signature fixture.
-4. `android` — installs Android SDK 35, build-tools 35.0.0, NDK
+4. `packer-tests` — runs the `tools/drp-pack` builder tests, covering manifest
+   generation, reproducible signed archives, staging safety and limit checks.
+5. `windows-fixture` — compiles `tools/fixtures/windows-arm64/hello-console.c`
+   with pinned llvm-mingw 20230614, checks the PE32+ ARM64 console headers, and
+   uploads `hello-console.exe` for deliberate device testing.
+6. `android` — installs Android SDK 35, build-tools 35.0.0, NDK
    27.0.12077973, CMake 3.22.1, Gradle 8.9, cross-builds the Rust engine with
    `cargo-ndk` for `arm64-v8a`, runs `:app:testDebugUnitTest`, builds
    `:app:assembleDebug`, and uploads `app-debug.apk` as an artifact. Unit-test
@@ -177,17 +185,22 @@ workflow pins the same versions.
   invisible.
 - Cancelling an analysis hides the result; the native read finishes in the
   background because JNI calls are not interrupted mid-read.
-- Package signatures are recorded but never verified. Integrity is not
-  authenticity.
-- No package download or resume; packages are imported through the SAF picker.
+- Package signatures are verified against pinned keys before installation.
+  Integrity alone is not authenticity.
+- Packages can be imported locally (SAF) or downloaded over HTTPS with `.part`
+  resume and cancellation.
 - ARM64 only (`arm64-v8a`); 32-bit x86 execution is a separate later milestone.
 
 ## Next milestone
 
-Phase 4: a reproducible Wine/ARM64 build and, for x86/x64 inputs, a CPU
-translator, tested on a physical, unrooted ARM64 device. Only after that passes
-may the readiness evaluator return an unblocked launch. Until then, Run stays a
-diagnostic checklist.
+Phase 4 is in progress. A branch-only Wine 11.0 Bionic ARM64 cross-build spike
+linked the Android loader, server, Unix `ntdll`, Windows ARM64 `ntdll.dll` and
+a minimal console fixture, and a staged `.drp` builder plus the fixture are now
+in the main CI. No Windows program has been executed yet. The next gate is a
+controlled launch of the console fixture on a physical, unrooted ARM64 device,
+followed by a minimal GUI test and, for x86/x64 inputs, a CPU translator. Only
+after that passes may the readiness evaluator return an unblocked launch. Until
+then, Run stays a diagnostic checklist.
 
 ## Licenses
 

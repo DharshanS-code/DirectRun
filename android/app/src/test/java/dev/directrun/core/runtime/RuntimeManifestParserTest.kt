@@ -122,6 +122,56 @@ class RuntimeManifestParserTest {
     }
 
     @Test
+    fun `accepts the staged Wine runtime component count`() {
+        val components = (0 until 882).joinToString(",") { index ->
+            """{"path":"lib/wine/f$index.dll","sizeBytes":1,"sha256":"$digest"}"""
+        }
+        val json = """
+            {
+              "schema": "${RuntimeManifestParser.SCHEMA_V1}",
+              "id": "directrun.wine.arm64",
+              "name": "Wine ARM64",
+              "version": "11.0.0",
+              "engine": "wine",
+              "architecture": "arm64",
+              "abi": "arm64-v8a",
+              "minAndroidSdk": 26,
+              "components": [$components]
+            }
+        """.trimIndent()
+
+        val result = RuntimeManifestParser.parse(json)
+
+        assertTrue(result is ManifestResult.Valid)
+        assertEquals(882, (result as ManifestResult.Valid).manifest.components.size)
+    }
+
+    @Test
+    fun `rejects more than the component limit`() {
+        val components = (0..RuntimeManifestParser.MAX_COMPONENTS).joinToString(",") { index ->
+            """{"path":"lib/wine/f$index.dll","sizeBytes":1,"sha256":"$digest"}"""
+        }
+        val json = """
+            {
+              "schema": "${RuntimeManifestParser.SCHEMA_V1}",
+              "id": "demo.runtime",
+              "name": "Demo",
+              "version": "1.0.0",
+              "engine": "wine",
+              "architecture": "arm64",
+              "abi": "arm64-v8a",
+              "minAndroidSdk": 26,
+              "components": [$components]
+            }
+        """.trimIndent()
+
+        val result = RuntimeManifestParser.parse(json)
+
+        assertTrue(result is ManifestResult.Invalid)
+        assertTrue((result as ManifestResult.Invalid).message.contains("at most"))
+    }
+
+    @Test
     fun `rejects minimum sdk below platform floor`() {
         val result = RuntimeManifestParser.parse(manifest(minSdk = 21))
 

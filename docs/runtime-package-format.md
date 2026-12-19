@@ -56,7 +56,7 @@ that installing a package makes Windows software run.
 | `architecture` | One of `x86`, `x86_64`, `arm64`, `arm64ec`, `multi`. |
 | `abi` | This build accepts only `arm64-v8a`. |
 | `minAndroidSdk` | Integer 26–100. Installation also checks the running API level. |
-| `components` | At most 512 entries; total declared size at most 2 GiB. |
+| `components` | At most 2048 entries; total declared size at most 2 GiB. |
 | `components[].path` | Relative, `/`-separated, non-empty segments, no `.`/`..`, no backslash, no colon, no leading `/`, no trailing `/`, not `manifest.json` or `install.json` (case-insensitive). |
 | `components[].sizeBytes` | 0 to 1 GiB per component. |
 | `components[].sha256` | Exactly 64 hex characters; stored lowercase. |
@@ -69,7 +69,8 @@ that installing a package makes Windows software run.
 | `signature` | **Required for installation.** `algorithm` must be `ed25519`, `value` must be standard Base64 of exactly 64 bytes, `keyId` must name a pinned anchor. |
 
 Component paths must be unique ignoring case. The manifest itself may be at most
-512 KiB.
+2 MiB. These limits accommodate a staged Wine 11.0 runtime (882 files,
+~1.04 GiB) while keeping bounded parsing.
 
 ## Verification and installation sequence
 
@@ -87,7 +88,7 @@ Component paths must be unique ignoring case. The manifest itself may be at most
 6. Check free space for the declared expanded size plus a 64 MiB margin.
 7. Extract into `files/runtime/packages/.staging-<uuid>`:
    - Skip directory entries.
-   - Reject more than 600 file entries.
+   - Reject more than 4096 file entries.
    - Reject duplicate `manifest.json`.
    - Re-read the embedded manifest and require it to equal the signature-verified
      manifest exactly.
@@ -123,6 +124,31 @@ key. The canonical payload, anchor policy and failure states are defined in
 
 SHA-256 remains an integrity check inside the authenticated manifest. Integrity
 is not authenticity: only the pinned signature establishes who authored it.
+
+## Building a package from a staged runtime
+
+`tools/drp-pack/pack.py` builds a reproducible signed `.drp` from a directory of
+staged runtime files. It records every regular file in sorted order, hashes it
+with SHA-256, rejects symlinks, unsafe paths, reserved names and the same
+component/size limits the app enforces, and writes fixed ZIP timestamps. It
+reuses the `tools/drp-sign` Ed25519 signer and can also write the signed
+manifest for review.
+
+```bash
+python3 tools/drp-pack/pack.py \
+  --root /path/to/staged-runtime \
+  --out /tmp/runtime.drp \
+  --id directrun.wine.arm64 \
+  --name "DirectRun Wine ARM64" \
+  --version 11.0.0 \
+  --engine wine \
+  --seed-file /path/to/private.seed \
+  --key-id directrun-release-2026-12
+```
+
+Use `--unsigned` only for local fixtures that are not meant to install. Run its
+tests with `cd tools/drp-pack && python3 -m unittest -v`. Packaging a runtime
+still does not execute it.
 
 ## Downloading packages
 
