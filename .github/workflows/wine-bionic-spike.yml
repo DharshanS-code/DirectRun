@@ -61,6 +61,12 @@ jobs:
             test "$(git -C "$source_dir" rev-parse HEAD)" = "$WINE_REVISION"
             printf 'Wine %s, NDK %s, Android API %s\n' "$WINE_REVISION" "$NDK_VERSION" "$ANDROID_API"
 
+            # Wine's winegcc hard-codes a 4 KiB maximum page size for Unix ELF
+            # links. Android 15+ devices with 16 KiB pages require 0x4000.
+            sed -i 's/max-page-size=0x1000/max-page-size=0x4000/g' \
+              "$source_dir/tools/winegcc/winegcc.c"
+            grep -Fq 'max-page-size=0x4000' "$source_dir/tools/winegcc/winegcc.c"
+
             ndk_bin="${ANDROID_SDK_ROOT:?}/ndk/$NDK_VERSION/toolchains/llvm/prebuilt/linux-x86_64/bin"
             llvm_bin=/usr/lib/llvm-18/bin
             llvm_mingw_url=https://github.com/mstorsjo/llvm-mingw/releases/download/20230614/llvm-mingw-20230614-ucrt-ubuntu-20.04-x86_64.tar.xz
@@ -94,6 +100,7 @@ jobs:
             cd "$target_build"
             CPPFLAGS="-I$work/compat/include" \
             LIBS="-L$work/compat/lib -landroid-spawn" \
+            LDFLAGS="-Wl,-z,max-page-size=16384" \
             CC="$ndk_bin/clang --target=$target" \
             CXX="$ndk_bin/clang++ --target=$target" \
             LD="$ndk_bin/ld.lld" AR="$ndk_bin/llvm-ar" STRIP="$ndk_bin/llvm-strip" \
@@ -104,8 +111,9 @@ jobs:
 
             printf '\n=== Link the selected Wine targets (do not run them) ===\n'
             pe=dlls/ntdll/aarch64-windows/ntdll.dll
+            preloader=loader/wine-preloader
             elf_targets=(loader/wine server/wineserver dlls/ntdll/ntdll.so)
-            make -j "$jobs" V=1 "${elf_targets[@]}" "$pe"
+            make -j "$jobs" V=1 "${elf_targets[@]}" "$pe" "$preloader"
 
             printf '\n=== Verify Android ELF and Windows PE headers ===\n'
             fail_abi() {
@@ -139,14 +147,81 @@ jobs:
                 || fail_abi "$binary" 'missing NT_ANDROID_TYPE_IDENT note'
               grep -Eq "^[[:space:]]*description data: $api_bytes([[:space:]]|$)" <<< "$note" \
                 || fail_abi "$binary" "expected Android API $ANDROID_API in NT_ANDROID_TYPE_IDENT"
-              printf 'Verified Android API %s in %s\n' "$ANDROID_API" "$binary"
+              while IFS= read -r line; do
+                align=$(awk '{print $NF}' <<< "$line")
+                [[ "$align" == "0x4000" ]] \
+                  || fail_abi "$binary" "LOAD segment alignment $align is not 0x4000"
+              done < <(grep -E '^[[:space:]]*LOAD[[:space:]]' "$report")
+              printf 'Verified Android API %s and 16 KiB page alignment in %s\n' "$ANDROID_API" "$binary"
             done
+
             report="$evidence/ntdll.dll.pe.txt"
             "$llvm_bin/llvm-readobj" --file-header "$pe" | tee "$report" || fail_abi "$pe" 'could not read PE headers'
             grep -Fq 'Machine: IMAGE_FILE_MACHINE_ARM64 ' "$report" || fail_abi "$pe" 'expected Windows ARM64'
             grep -Eiq '^[[:space:]]*Magic:[[:space:]]+0x20b[[:space:]]*$' "$report" || fail_abi "$pe" 'expected PE32+ magic'
             grep -Fq 'IMAGE_FILE_DLL' "$report" || fail_abi "$pe" 'expected DLL characteristic'
-            printf '\nPASS: Wine core link check only; no Android or Windows program was run.\n'
+
+            printf '\n=== Inspect Wine preloader (not run) ===\n'
+            report="$evidence/wine-preloader.elf.txt"
+            "$ndk_bin/llvm-readelf" --wide -h -l -d -V -n "$preloader" | tee "$report" \
+              || fail_abi "$preloader" 'could not read ELF headers'
+            grep -Eq '^[[:space:]]*Class:[[:space:]]+ELF64$' "$report" || fail_abi "$preloader" 'expected ELF64'
+            grep -Eq '^[[:space:]]*Machine:[[:space:]]+AArch64$' "$report" || fail_abi "$preloader" 'expected AArch64'
+            grep -Fq 'NT_ANDROID_TYPE_IDENT' "$report" || fail_abi "$preloader" 'missing Android API note'
+            while IFS= read -r line; do
+              align=$(awk '{print $NF}' <<< "$line")
+              [[ "$align" == "0x4000" ]] \
+                || fail_abi "$preloader" "LOAD segment alignment $align is not 0x4000"
+            done < <(grep -E '^[[:space:]]*LOAD[[:space:]]' "$report")
+
+            printf '\n=== Compile minimal Windows ARM64 console program (not run) ===\n'
+            "$work/llvm-mingw/bin/aarch64-w64-mingw32-clang" -O2 -Wall -Wextra \
+              "$GITHUB_WORKSPACE/tools/wine-spike/hello-console.c" \
+              -o "$work/hello-console.exe"
+            "$llvm_bin/llvm-readobj" --file-header "$work/hello-console.exe" \
+              | tee "$evidence/hello-console.pe.txt"
+            python3 "$GITHUB_WORKSPACE/tools/wine-spike/check-pe.py" \
+              "$work/hello-console.exe" | tee "$evidence/hello-console-check.txt"
+
+            printf '\n=== Stage install-lib and report files/dependencies (binaries stay local) ===\n'
+            make -j "$jobs" install-lib DESTDIR="$work/stage"
+            stage="$work/stage"
+            find "$stage" -type f -printf '%P\t%s\n' | LC_ALL=C sort \
+              > "$evidence/stage-files.tsv"
+            printf 'staged_files=%s\n' "$(wc -l < "$evidence/stage-files.tsv")" \
+              | tee "$evidence/stage-summary.txt"
+            printf 'staged_bytes=%s\n' "$(du -sb "$stage" | awk '{print $1}')" \
+              | tee -a "$evidence/stage-summary.txt"
+            : > "$work/all-needs.txt"
+            elf_count=0
+            while IFS= read -r -d '' file; do
+              magic=$(od -An -tx1 -N4 "$file" | tr -d ' \n')
+              [[ "$magic" == "7f454c46" ]] || continue
+              elf_count=$((elf_count + 1))
+              rel=${file#"$stage"/}
+              "$ndk_bin/llvm-readelf" --wide -h -l -d "$file" > "$work/readelf.tmp" \
+                || fail_abi "$rel" 'could not read staged ELF headers'
+              grep -Eq '^[[:space:]]*Class:[[:space:]]+ELF64$' "$work/readelf.tmp" \
+                || fail_abi "$rel" 'expected ELF64'
+              grep -Eq '^[[:space:]]*Machine:[[:space:]]+AArch64$' "$work/readelf.tmp" \
+                || fail_abi "$rel" 'expected AArch64'
+              while IFS= read -r line; do
+                align=$(awk '{print $NF}' <<< "$line")
+                [[ "$align" == "0x4000" ]] \
+                  || fail_abi "$rel" "LOAD segment alignment $align is not 0x4000"
+              done < <(grep -E '^[[:space:]]*LOAD[[:space:]]' "$work/readelf.tmp")
+              grep -o 'Shared library: \[[^]]*\]' "$work/readelf.tmp" \
+                | sed 's/.*\[\(.*\)\]/\1/' >> "$work/all-needs.txt" || true
+            done < <(find "$stage" -type f -print0)
+            sort -u "$work/all-needs.txt" > "$evidence/stage-dt-needed.txt"
+            printf 'staged_elf_files=%s\n' "$elf_count" | tee -a "$evidence/stage-summary.txt"
+            printf 'staged_shared_libraries=%s\n' "$(wc -l < "$evidence/stage-dt-needed.txt")" \
+              | tee -a "$evidence/stage-summary.txt"
+            if grep -Eq 'GLIBC_|^(libc\.so\.6|libpthread\.so\.0|libdl\.so\.2|librt\.so\.1)$' \
+              "$evidence/stage-dt-needed.txt"; then
+              fail_abi 'staged runtime' 'unexpected glibc dependency'
+            fi
+            printf '\nPASS: Wine core link, 16 KiB alignment, staging inventory, and test PE checks; no Android or Windows program was run.\n'
           } 2>&1 | tee "$evidence/build.log"
 
       - name: Retain build logs and ABI reports (no Wine binaries)
